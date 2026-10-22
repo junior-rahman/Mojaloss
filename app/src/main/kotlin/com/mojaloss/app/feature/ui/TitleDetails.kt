@@ -202,7 +202,7 @@ fun TitleScreen(
                     ContentStatus.READY -> Unit
                 }
                 if (section.seasons.isNotEmpty()) LazyRow(state = seasonRowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listItems(section.seasons, key = { it.id }) { option -> DetailArrival("season:${option.id}", Modifier) {
+                    listItems(section.seasons, key = { it.id }) { option -> DetailArrival("season:${option.id}", fillWidth = false) {
                         SelectionChip(option.name.ifBlank { option.number?.let { "Season $it" } ?: "Episodes" }, option.id == selectedSeason?.id) {
                             previewSeason = option.id; selectedEpisodeId = null; onSelectSeason(option)
                         }
@@ -315,14 +315,14 @@ private fun DetailArtworkCard(
                             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             PhotoSaveButton(favorite, canSave, onSave, title.title)
                             downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
-                                downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
+                                downloads[target.id], { download(target) }, preparing = target.id in downloadPreparing, onArtwork = true) } }
                             if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
                         } else if (verticalActions) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (inlinePlayer == null) PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.fillMaxWidth())
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 PhotoSaveButton(favorite, canSave, onSave, title.title)
                                 downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
-                                    downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
+                                    downloads[target.id], { download(target) }, preparing = target.id in downloadPreparing, onArtwork = true) } }
                                 if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
                             }
                         } else {
@@ -330,7 +330,7 @@ private fun DetailArtworkCard(
                                 if (inlinePlayer == null) PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.weight(1f))
                                 PhotoSaveButton(favorite, canSave, onSave, title.title)
                                 downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
-                                    downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
+                                    downloads[target.id], { download(target) }, preparing = target.id in downloadPreparing, onArtwork = true) } }
                             }
                             if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
                         }
@@ -444,7 +444,7 @@ private fun EpisodeRow(
             Spacer(Modifier.width(8.dp))
             // The row itself remains the play action. Its independent download button consumes
             // its own touch, so saving an episode cannot also start playback.
-            if (onDownload != null) DownloadControl(episode, item, downloadPreparing, { onDownload() })
+            if (onDownload != null) DownloadControl(episode, item, { onDownload() }, preparing = downloadPreparing)
             else if (preparing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             else Icon(when { !actionable -> Icons.Outlined.Lock; selected -> Icons.Outlined.CheckCircleOutline; else -> Icons.Outlined.PlayCircleOutline },
                 null, Modifier.size(24.dp), tint = MojaLossColors.Forest)
@@ -500,9 +500,9 @@ private fun ObserveEpisodeDemand(state: LazyListState, scopeKey: String, episode
 }
 
 @Composable
-private fun DetailArrival(key: String, modifier: Modifier = Modifier.fillMaxWidth(), content: @Composable () -> Unit) {
+private fun DetailArrival(key: String, modifier: Modifier = Modifier, fillWidth: Boolean = true, content: @Composable () -> Unit) {
     val motion = LocalMotionPolicy.current
-    Box(modifier.motionArrival(key, motion)) { content() }
+    Box((if (fillWidth) modifier.fillMaxWidth() else modifier).motionArrival(key, motion)) { content() }
 }
 
 @Composable

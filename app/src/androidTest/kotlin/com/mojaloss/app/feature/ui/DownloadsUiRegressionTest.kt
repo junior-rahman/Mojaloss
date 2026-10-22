@@ -39,7 +39,7 @@ class DownloadsUiRegressionTest {
         val ready = item("ready", DownloadStatus.READY)
         val pending = item("pending", DownloadStatus.DOWNLOADING)
         val state = mutableStateOf(library(ready, pending, item("foreign", DownloadStatus.READY).copy(ownerKey = "other")))
-        compose.setContent { MojaLossTheme { screen(state.value) } }
+        compose.setContent { MojaLossTheme { Screen(state.value) } }
         compose.onNodeWithText("Fixture foreign").assertDoesNotExist()
         compose.onNodeWithText("Fixture pending").assertHasNoClickAction()
         compose.onNodeWithText("Fixture ready").performClick()
@@ -51,7 +51,7 @@ class DownloadsUiRegressionTest {
     }
 
     @Test fun pauseResumeRetryAndRemoveAreDistinctNamed48DpControls() {
-        compose.setContent { MojaLossTheme { screen(library(item("active", DownloadStatus.DOWNLOADING), item("paused", DownloadStatus.PAUSED), item("failed", DownloadStatus.ERROR))) } }
+        compose.setContent { MojaLossTheme { Screen(library(item("active", DownloadStatus.DOWNLOADING), item("paused", DownloadStatus.PAUSED), item("failed", DownloadStatus.ERROR))) } }
         val targets = listOf("Pause Fixture active", "Resume download Fixture paused", "Retry download Fixture failed")
         targets.forEach { label ->
             val node = compose.onNodeWithContentDescription(label).performScrollTo().assertIsDisplayed()
@@ -69,7 +69,7 @@ class DownloadsUiRegressionTest {
     }
 
     @Test fun removalAndClearAllNeedConfirmationAndAffectOnlyCurrentOwner() {
-        compose.setContent { MojaLossTheme { screen(library(item("one", DownloadStatus.READY), item("two", DownloadStatus.READY), item("foreign", DownloadStatus.READY).copy(ownerKey = "other"))) } }
+        compose.setContent { MojaLossTheme { Screen(library(item("one", DownloadStatus.READY), item("two", DownloadStatus.READY), item("foreign", DownloadStatus.READY).copy(ownerKey = "other"))) } }
         compose.onNodeWithContentDescription("Remove download Fixture one").performClick()
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
         compose.onNodeWithText("Remove", substring = false).performClick()
@@ -83,7 +83,7 @@ class DownloadsUiRegressionTest {
     @Test fun unknownTransferSizeDoesNotInventPercentageOrFreeSpace() {
         val active = item("active", DownloadStatus.DOWNLOADING).copy(bytesDownloaded = 1024, totalBytes = null)
         val state = mutableStateOf(library(active).copy(freeBytes = null))
-        compose.setContent { MojaLossTheme { screen(state.value) } }
+        compose.setContent { MojaLossTheme { Screen(state.value) } }
         compose.onNodeWithText("Downloading · 1 KB").assertIsDisplayed()
         compose.onNode(hasText("free on device", substring = true)).assertDoesNotExist()
         compose.onNode(hasText("%", substring = true)).assertDoesNotExist()
@@ -93,7 +93,7 @@ class DownloadsUiRegressionTest {
 
     @Test fun settingsExposeOneWifiToggleAndExplicitOriginalFileStorageLimits() {
         val state = mutableStateOf(library())
-        compose.setContent { MojaLossTheme { screen(state.value, update = { state.value = state.value.copy(settings = it) }) } }
+        compose.setContent { MojaLossTheme { Screen(state.value, update = { state.value = state.value.copy(settings = it) }) } }
         compose.onNodeWithContentDescription("Download settings").performClick()
         expandDownloadSettingsIfExposed()
         val wifi = hasText("Wi-Fi only") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
@@ -108,7 +108,7 @@ class DownloadsUiRegressionTest {
     }
 
     @Test fun settingsStartAtTenGbAndOnlyOfferTenThroughFiftyGb() {
-        compose.setContent { MojaLossTheme { screen(library()) } }
+        compose.setContent { MojaLossTheme { Screen(library()) } }
         compose.onNodeWithContentDescription("Download settings").performClick()
         expandDownloadSettingsIfExposed()
         val selected = hasText("10 GB") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
@@ -124,7 +124,7 @@ class DownloadsUiRegressionTest {
         val title = MediaTitle("unhydrated", "Fixture film", isPlayable = false)
         val busy = mutableStateOf(false)
         compose.setContent { MojaLossTheme { Column {
-            DownloadControl(title, null, busy.value, { calls += "download:${it.id}" }, onArtwork = true)
+            DownloadControl(title, null, { calls += "download:${it.id}" }, preparing = busy.value, onArtwork = true)
         } } }
         compose.onNodeWithContentDescription("Download Fixture film").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(listOf("download:unhydrated"), calls); busy.value = true }
@@ -139,7 +139,7 @@ class DownloadsUiRegressionTest {
             val device = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(device.density, 2f)) {
                 MojaLossTheme(darkTheme = dark.value) { MojaLossBackdrop(Modifier.fillMaxSize()) {
-                    screen(library(item("ready", DownloadStatus.READY), item("waiting", DownloadStatus.WAITING_FOR_WIFI)))
+                    Screen(library(item("ready", DownloadStatus.READY), item("waiting", DownloadStatus.WAITING_FOR_WIFI)))
                 } }
             }
         }
@@ -176,7 +176,7 @@ class DownloadsUiRegressionTest {
     }
 
     @androidx.compose.runtime.Composable
-    private fun screen(value: DownloadLibrary, update: (DownloadSettings) -> Unit = {}) = DownloadsScreen(value, {},
+    private fun Screen(value: DownloadLibrary, update: (DownloadSettings) -> Unit = {}) = DownloadsScreen(value, {},
         { calls += "play:${it.id}" }, { calls += "pause:${it.id}" }, { calls += "resume:${it.id}" },
         { calls += "retry:${it.id}" }, { calls += "remove:${it.id}" }, update)
     private fun item(id: String, status: DownloadStatus) = DownloadItem(id, owner, MediaTitle(id, "Fixture $id", year = 2026), status,

@@ -214,8 +214,8 @@ private fun DownloadWifiRow(wifiOnly: Boolean, onChange: (Boolean) -> Unit) {
 
 /** Shared artwork action. A fresh download is admitted by the repository, not isPlayable. */
 @Composable
-internal fun DownloadControl(title: MediaTitle, item: DownloadItem?, preparing: Boolean = false,
-    onClick: (MediaTitle) -> Unit, modifier: Modifier = Modifier, onArtwork: Boolean = false) {
+internal fun DownloadControl(title: MediaTitle, item: DownloadItem?, onClick: (MediaTitle) -> Unit,
+    modifier: Modifier = Modifier, preparing: Boolean = false, onArtwork: Boolean = false) {
     val label = when {
         preparing -> "Preparing download…"
         item == null -> "Download"
