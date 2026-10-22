@@ -15,6 +15,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -451,7 +455,8 @@ fun BrowseScreen(
     val genres = if (snapshot.isDemo) snapshot.titles.flatMap { it.genre.split(" / ") }.distinct().sorted() else genreOptions
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var draftKind by rememberSaveable { mutableStateOf<String?>(null) }
-    var draftGenres by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val draftGenres = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>({ it.toList() }, { it.toMutableStateList() })) { mutableStateListOf() }
+    fun setDraftGenres(values: Collection<String>) { draftGenres.clear(); draftGenres.addAll(values) }
     var genreSearch by rememberSaveable { mutableStateOf("") }
     var draftYear by rememberSaveable { mutableStateOf("") }
     var draftSort by rememberSaveable { mutableStateOf("Release newest") }
@@ -469,7 +474,7 @@ fun BrowseScreen(
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 CompactCatalogHeader(heading, subtitle = subtitle, onClose = onClose, trailing = {
                     TextButton(onClick = {
-                        draftKind = filter.kind?.name; draftGenres = ArrayList(filter.canonicalGenres()); genreSearch = ""; draftYear = filter.year?.toString().orEmpty(); draftSort = filter.sort
+                        draftKind = filter.kind?.name; setDraftGenres(filter.canonicalGenres()); genreSearch = ""; draftYear = filter.year?.toString().orEmpty(); draftSort = filter.sort
                         showFilters = true
                     }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Outlined.Tune, null, Modifier.size(20.dp)); Spacer(Modifier.width(5.dp))
@@ -511,7 +516,7 @@ fun BrowseScreen(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Filter titles", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { draftKind = null; draftGenres = arrayListOf(); genreSearch = ""; draftYear = ""; draftSort = "Release newest" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset") }
+                    TextButton(onClick = { draftKind = null; draftGenres.clear(); genreSearch = ""; draftYear = ""; draftSort = "Release newest" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset") }
                 }
             }
             item { CompactKinds(when (draftKind) { MediaKind.MOVIE.name -> "Movies"; MediaKind.SERIES.name -> "Series"; else -> "All" }) {
@@ -521,7 +526,7 @@ fun BrowseScreen(
                 OutlinedTextField(genreSearch, { genreSearch = it.take(MAX_FILTER_GENRE_LENGTH) }, modifier = Modifier.fillMaxWidth(), label = { Text("Find genres") },
                     supportingText = { Text("Select multiple genres. Titles can match any selected genre.") }, singleLine = true, shape = RoundedCornerShape(14.dp))
                 if (draftGenres.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("selected-genres")) {
-                    listItems(draftGenres.sorted(), key = { it }) { genre -> InputChip(selected = true, onClick = { draftGenres = ArrayList(draftGenres.filterNot { it == genre }) },
+                    listItems(draftGenres.sorted(), key = { it }) { genre -> InputChip(selected = true, onClick = { draftGenres.remove(genre) },
                         label = { Text(genre) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove $genre", Modifier.size(16.dp)) }, modifier = Modifier.heightIn(min = 48.dp)) }
                 }
                 when (genreStatus) {
@@ -536,14 +541,14 @@ fun BrowseScreen(
                     listItems(genres.filter(::isSupportedFilterGenre).distinct(), key = { it }) { genre ->
                         val selected = genre in draftGenres
                         FilterChip(selected = selected, onClick = {
-                            draftGenres = ArrayList(if (selected) draftGenres.filterNot { it == genre } else draftGenres + genre)
+                            if (selected) draftGenres.remove(genre) else draftGenres.add(genre)
                         }, enabled = selected || supportedGenreSelection(draftGenres + genre), label = { Text(genre) },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("genre-option-$genre"))
                     }
                 }
                 val manualGenre = genreSearch.trim()
                 if (manualGenre.isNotEmpty() && manualGenre !in draftGenres && genres.none { it.equals(manualGenre, ignoreCase = true) }) {
-                    TextButton(onClick = { draftGenres = ArrayList(draftGenres + manualGenre); genreSearch = "" },
+                    TextButton(onClick = { draftGenres.add(manualGenre); genreSearch = "" },
                         enabled = supportedGenreSelection(draftGenres + manualGenre), modifier = Modifier.heightIn(min = 48.dp)) { Text("Add \"$manualGenre\"") }
                 }
             }
