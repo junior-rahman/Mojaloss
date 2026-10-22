@@ -39,6 +39,7 @@ class MojaLossApplication : Application(), SingletonImageLoader.Factory, Downloa
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) DebugStrictMode.install()
         diagnostics.installUncaughtHandler()
         // A scheduled download may start the process before an Activity/ViewModel exists.
         // Restore only the saved account; visible screens still own all catalog requests.
