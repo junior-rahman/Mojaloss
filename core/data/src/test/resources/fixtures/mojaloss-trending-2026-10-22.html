@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trending - MojaLoss</title>
+    <link rel="icon" type="image/x-icon" href="https://www.mojaloss.stream/wp-content/uploads/2021/12/favicon.png">
+    <!-- Inter font self-hosted for faster loading -->
+    <link rel="stylesheet" href="/wp-content/fonts/inter/inter.css">
+    <!-- Font Awesome removed - using inline SVG icons -->
+    <style>
+        :root {
+            --bg-primary: #0a0a0a;
+            --bg-secondary: #141414;
+            --bg-card: #1a1a1a;
+            --bg-card-hover: #222222;
+            --accent: #00bcd4;
+            --accent-glow: rgba(0, 188, 212, 0.3);
+            --text-primary: rgba(255, 255, 255, 0.95);
+            --text-secondary: rgba(255, 255, 255, 0.6);
+            --text-muted: rgba(255, 255, 255, 0.4);
+            --up-color: #22c55e;
+            --down-color: #ef4444;
+            --new-color: #3b82f6;
+            --gold: #fbbf24;
+            --silver: #94a3b8;
+            --bronze: #d97706;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            line-height: 1.5;
+        }
+
+        a {
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 40px 20px;
+        }
+
+        .trending-header {
+            text-align: center;
+            margin-bottom: 50px;
+        }
+
+        .trending-header h1 {
+            font-size: clamp(2rem, 5vw, 3.5rem);
+            font-weight: 800;
+            background: linear-gradient(135deg, #fff 0%, var(--accent) 50%, #fff 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 12px;
+            letter-spacing: -0.02em;
+        }
+
+        .trending-header .subtitle {
+            color: var(--text-secondary);
+            font-size: 1.1rem;
+            font-weight: 500;
+        }
+
+        .trending-header .fire-icon {
+            font-size: 2.5rem;
+            margin-bottom: 15px;
+            display: block;
+            animation: pulse-fire 2s ease-in-out infinite;
+        }
+
+        @keyframes pulse-fire {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+        }
+
+        .period-tabs {
+            display: flex;
+            justify-content: center;
+            gap: 0;
+            margin-bottom: 40px;
+        }
+
+        .period-tab {
+            padding: 12px 28px;
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            color: var(--text-secondary);
+            cursor: pointer;
+            font-size: 0.9rem;
+            font-weight: 600;
+            font-family: 'Inter', sans-serif;
+            transition: all 0.2s ease;
+            text-decoration: none;
+        }
+
+        .period-tab:first-child { border-radius: 8px 0 0 8px; }
+        .period-tab:last-child { border-radius: 0 8px 8px 0; }
+        .period-tab:not(:last-child) { border-right: none; }
+        .period-tab:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary); }
+        .period-tab.active { background: var(--bg-card); color: var(--text-primary); border-color: rgba(255, 255, 255, 0.2); }
+
+        .view-toggle {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-bottom: 30px;
+        }
+
+        .view-btn {
+            padding: 10px 24px;
+            background: var(--bg-card);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            color: var(--text-secondary);
+            cursor: pointer;
+            font-size: 0.9rem;
+            font-weight: 600;
+            font-family: 'Inter', sans-serif;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .view-btn:hover { background: var(--bg-card-hover); color: var(--text-primary); }
+        .view-btn.active { background: var(--accent); color: #000; border-color: var(--accent); }
+
+        .trending-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 20px;
+        }
+
+        .trending-grid:not(.active) { display: none; }
+
+        .trending-card {
+            position: relative;
+            background: var(--bg-card);
+            border-radius: 16px;
+            overflow: hidden;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+        }
+
+        .trending-card:hover {
+            transform: translateY(-6px);
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4), 0 0 30px var(--accent-glow);
+            border-color: rgba(0, 188, 212, 0.3);
+        }
+
+        .trending-card.rank-1 { grid-column: span 2; grid-row: span 2; }
+        .trending-card.rank-1 .poster-wrapper { height: 400px; }
+        .trending-card.rank-1 .rank-badge { background: linear-gradient(135deg, var(--gold) 0%, #f59e0b 100%); font-size: 2rem; width: 60px; height: 60px; box-shadow: 0 4px 20px rgba(251, 191, 36, 0.4); }
+        .trending-card.rank-2 .rank-badge { background: linear-gradient(135deg, var(--silver) 0%, #64748b 100%); box-shadow: 0 4px 15px rgba(148, 163, 184, 0.3); }
+        .trending-card.rank-3 .rank-badge { background: linear-gradient(135deg, var(--bronze) 0%, #b45309 100%); box-shadow: 0 4px 15px rgba(217, 119, 6, 0.3); }
+
+        .poster-wrapper { position: relative; height: 200px; overflow: hidden; }
+        .poster-wrapper img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.4s ease; }
+        .trending-card:hover .poster-wrapper img { transform: scale(1.08); }
+        .poster-overlay { position: absolute; inset: 0; background: linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.4) 50%, transparent 100%); }
+
+        .rank-badge {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            width: 44px;
+            height: 44px;
+            background: linear-gradient(135deg, var(--bg-card) 0%, #2a2a2a 100%);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 1.2rem;
+            color: white;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .movement {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            backdrop-filter: blur(10px);
+        }
+
+        .movement.up { background: rgba(34, 197, 94, 0.2); color: var(--up-color); border: 1px solid rgba(34, 197, 94, 0.3); }
+        .movement.down { background: rgba(239, 68, 68, 0.2); color: var(--down-color); border: 1px solid rgba(239, 68, 68, 0.3); }
+        .movement.new { background: rgba(59, 130, 246, 0.2); color: var(--new-color); border: 1px solid rgba(59, 130, 246, 0.3); }
+        .movement.same { background: rgba(255, 255, 255, 0.1); color: var(--text-secondary); border: 1px solid rgba(255, 255, 255, 0.1); }
+
+        .card-content { padding: 16px; }
+        .card-title { font-size: 1rem; font-weight: 700; color: var(--text-primary); margin-bottom: 8px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
+        .card-title a:hover { color: var(--accent); }
+        .card-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+        .badge { padding: 4px 10px; border-radius: 6px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+        .badge.tv { background: rgba(233, 30, 99, 0.15); color: #f06292; }
+        .badge.movie { background: rgba(76, 175, 80, 0.15); color: #81c784; }
+        .badge.netflix { background: rgba(229, 9, 20, 0.2); color: #e50914; }
+        .badge.hbo, .badge.max { background: rgba(88, 34, 180, 0.2); color: #b19cd9; }
+        .badge.primevideo { background: rgba(0, 168, 225, 0.2); color: #00a8e1; }
+        .badge.disney { background: rgba(17, 60, 207, 0.2); color: #113ccf; }
+        .badge.appletv { background: rgba(255, 255, 255, 0.15); color: #f5f5f7; }
+        .badge.hulu { background: rgba(28, 231, 131, 0.2); color: #1ce783; }
+        .badge.paramount { background: rgba(0, 100, 255, 0.2); color: #0064ff; }
+        .badge.zee5, .badge.hotstar, .badge.sonyliv, .badge.jiocinema { background: rgba(128, 0, 255, 0.2); color: #a855f7; }
+        .badge.lang { background: rgba(255, 193, 7, 0.15); color: #ffc107; }
+
+        .trending-list { display: none; flex-direction: column; gap: 12px; }
+        .trending-list.active { display: flex; }
+
+        .list-item {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 16px;
+            background: var(--bg-card);
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            transition: all 0.2s ease;
+        }
+
+        .list-item:hover { background: var(--bg-card-hover); transform: translateX(4px); border-color: rgba(0, 188, 212, 0.2); }
+        .list-rank { font-size: 1.5rem; font-weight: 800; color: var(--text-muted); width: 50px; text-align: center; }
+        .list-item:nth-child(1) .list-rank { color: var(--gold); }
+        .list-item:nth-child(2) .list-rank { color: var(--silver); }
+        .list-item:nth-child(3) .list-rank { color: var(--bronze); }
+
+        .list-poster { width: 60px; height: 90px; border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+        .list-poster img { width: 100%; height: 100%; object-fit: cover; }
+        .list-info { flex: 1; min-width: 0; }
+        .list-title { font-size: 1rem; font-weight: 600; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .list-title a:hover { color: var(--accent); }
+        .list-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+        .list-movement { margin-left: auto; padding: 8px 16px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+        .list-movement.up { background: rgba(34, 197, 94, 0.15); color: var(--up-color); }
+        .list-movement.down { background: rgba(239, 68, 68, 0.15); color: var(--down-color); }
+        .list-movement.new { background: rgba(59, 130, 246, 0.15); color: var(--new-color); }
+        .list-movement.same { background: rgba(255, 255, 255, 0.1); color: var(--text-secondary); }
+
+        .back-link { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 20px; transition: color 0.2s; }
+        .back-link:hover { color: var(--accent); }
+
+        @media (max-width: 768px) {
+            .trending-card.rank-1 { grid-column: span 1; grid-row: span 1; }
+            .trending-card.rank-1 .poster-wrapper { height: 200px; }
+            .trending-card.rank-1 .rank-badge { font-size: 1.2rem; width: 44px; height: 44px; }
+            .period-tab { padding: 10px 16px; font-size: 0.8rem; }
+            .list-movement { padding: 6px 10px; font-size: 0.75rem; }
+            .list-meta { gap: 4px; }
+            .badge { padding: 3px 6px; font-size: 0.6rem; }
+        }
+
+        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        .trending-card, .list-item { animation: fadeInUp 0.5s ease forwards; }
+        .trending-card:nth-child(1) { animation-delay: 0.05s; }
+        .trending-card:nth-child(2) { animation-delay: 0.1s; }
+        .trending-card:nth-child(3) { animation-delay: 0.15s; }
+        .trending-card:nth-child(4) { animation-delay: 0.2s; }
+        .trending-card:nth-child(5) { animation-delay: 0.25s; }
+        .trending-card:nth-child(6) { animation-delay: 0.3s; }
+
+        .cache-info { text-align: center; margin-top: 40px; color: var(--text-muted); font-size: 0.75rem; }
+
+        /* Inline SVG Icons */
+        .icon {
+            display: inline-block;
+            width: 1em;
+            height: 1em;
+            vertical-align: -0.125em;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+        }
+        .icon-arrow-left { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 448 512'%3E%3Cpath fill='%23fff' d='M9.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.2 288 416 288c17.7 0 32-14.3 32-32s-14.3-32-32-32l-306.7 0L214.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z'/%3E%3C/svg%3E"); }
+        .icon-th-large { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%23fff' d='M296 32h192c13.3 0 24 10.7 24 24v160c0 13.3-10.7 24-24 24H296c-13.3 0-24-10.7-24-24V56c0-13.3 10.7-24 24-24zm-80 0H24C10.7 32 0 42.7 0 56v160c0 13.3 10.7 24 24 24h192c13.3 0 24-10.7 24-24V56c0-13.3-10.7-24-24-24zM0 296v160c0 13.3 10.7 24 24 24h192c13.3 0 24-10.7 24-24V296c0-13.3-10.7-24-24-24H24c-13.3 0-24 10.7-24 24zm296 184h192c13.3 0 24-10.7 24-24V296c0-13.3-10.7-24-24-24H296c-13.3 0-24 10.7-24 24v160c0 13.3 10.7 24 24 24z'/%3E%3C/svg%3E"); }
+        .icon-list { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%23fff' d='M80 368H16a16 16 0 0 0-16 16v64a16 16 0 0 0 16 16h64a16 16 0 0 0 16-16v-64a16 16 0 0 0-16-16zm0-320H16A16 16 0 0 0 0 64v64a16 16 0 0 0 16 16h64a16 16 0 0 0 16-16V64a16 16 0 0 0-16-16zm0 160H16a16 16 0 0 0-16 16v64a16 16 0 0 0 16 16h64a16 16 0 0 0 16-16v-64a16 16 0 0 0-16-16zm416 176H176a16 16 0 0 0-16 16v32a16 16 0 0 0 16 16h320a16 16 0 0 0 16-16v-32a16 16 0 0 0-16-16zm0-320H176a16 16 0 0 0-16 16v32a16 16 0 0 0 16 16h320a16 16 0 0 0 16-16V80a16 16 0 0 0-16-16zm0 160H176a16 16 0 0 0-16 16v32a16 16 0 0 0 16 16h320a16 16 0 0 0 16-16v-32a16 16 0 0 0-16-16z'/%3E%3C/svg%3E"); }
+        .icon-caret-up { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 512'%3E%3Cpath fill='%2322c55e' d='M288.7 352H31.3c-17.8 0-26.7-21.5-14.1-34.1l128.7-128.7c7.8-7.8 20.5-7.8 28.3 0l128.7 128.7c12.6 12.6 3.7 34.1-14.1 34.1z'/%3E%3C/svg%3E"); }
+        .icon-caret-down { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 512'%3E%3Cpath fill='%23ef4444' d='M31.3 160h257.3c17.8 0 26.7 21.5 14.1 34.1L174.1 322.7c-7.8 7.8-20.5 7.8-28.3 0L17.2 194.1C4.6 181.5 13.5 160 31.3 160z'/%3E%3C/svg%3E"); }
+        .icon-minus { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 448 512'%3E%3Cpath fill='%23999' d='M416 208H32c-17.7 0-32 14.3-32 32v32c0 17.7 14.3 32 32 32h384c17.7 0 32-14.3 32-32v-32c0-17.7-14.3-32-32-32z'/%3E%3C/svg%3E"); }
+        .icon-rocket { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%233b82f6' d='M505.1 19.1C503.8 13 499 8.2 492.9 6.9 460.7 0 435.5 0 410.4 0 307.2 0 245.3 55.2 199.1 128H94.9c-18.2 0-34.8 10.3-42.9 26.5L2.6 253.3c-8 16 3.6 34.7 21.5 34.7h95.1c-5.9 12.8-11.9 25.5-18 37.7-3.1 6.2-1.9 13.6 3 18.5l63.6 63.6c4.9 4.9 12.3 6.1 18.5 3 12.2-6.1 24.9-12 37.7-18V488c0 17.8 18.8 29.4 34.7 21.5l98.7-49.4c16.3-8.1 26.5-24.8 26.5-42.9V312.8c72.6-46.3 128-108.4 128-211.1.1-25.2.1-50.4-6.8-82.6zM400 160c-26.5 0-48-21.5-48-48s21.5-48 48-48 48 21.5 48 48-21.5 48-48 48z'/%3E%3C/svg%3E"); }
+        .view-btn .icon { opacity: 0.6; }
+        .view-btn:hover .icon { opacity: 0.95; }
+        .view-btn.active .icon { filter: brightness(0); opacity: 1; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <a href="/" class="back-link"><span class="icon icon-arrow-left"></span> Back to MojaLoss</a>
+
+        <div class="trending-header">
+            <div class="fire-icon">🔥</div>
+            <h1>Trending Now</h1>
+            <p class="subtitle">Most watched titles</p>
+        </div>
+
+        <div class="period-tabs">
+            <a href="?period=30" class="period-tab active">30 Days</a>
+            <a href="?period=180" class="period-tab ">6 Months</a>
+            <a href="?period=365" class="period-tab ">12 Months</a>
+            <a href="?period=all" class="period-tab ">All Time</a>
+        </div>
+
+        <div class="view-toggle">
+            <button class="view-btn" onclick="toggleView('grid')"><span class="icon icon-th-large"></span> Grid</button>
+            <button class="view-btn active" onclick="toggleView('list')"><span class="icon icon-list"></span> List</button>
+        </div>
+
+        <div class="trending-grid" id="gridView">
+                        <div class="trending-card rank-1">
+                <a href="https://www.mojaloss.stream/spider-man-brand-new-day-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Spider-Man_Brand_New_Day_2026_poster.jpg" alt="Spider-Man Brand New Day (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">1</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +4</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/spider-man-brand-new-day-2026/">Spider-Man Brand New Day (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card rank-2">
+                <a href="https://www.mojaloss.stream/lanterns-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Lanterns_2026_poster-1.jpg" alt="Lanterns (2026-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">2</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +2</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/lanterns-2026/">Lanterns (2026-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge hbo">HBO</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card rank-3">
+                <a href="https://www.mojaloss.stream/reacher-2022/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Reacher_2022_poster-2.jpg" alt="Reacher (2022-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">3</div>
+                <div class="movement same"><span class="icon icon-minus"></span> Same</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/reacher-2022/">Reacher (2022-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/modern-family-2009/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2017/05/635997964131885243848734375_modern-1.jpg" alt="Modern Family (2009– )">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">4</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +3</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/modern-family-2009/">Modern Family (2009– )</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/awarapan-2-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Awarapan_2_2026_poster.jpg" alt="Awarapan 2 (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">5</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +13</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/awarapan-2-2026/">Awarapan 2 (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/ted-lasso-2020/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Ted_Lasso_2020_poster.jpg" alt="Ted Lasso (2020-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">6</div>
+                <div class="movement same"><span class="icon icon-minus"></span> Same</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/ted-lasso-2020/">Ted Lasso (2020-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge appletv">Apple TV+</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/mobland-2025/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/MobLand_2025_poster-3.jpg" alt="MobLand (2025-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">7</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +13</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/mobland-2025/">MobLand (2025-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge hotstar">Hotstar</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/the-big-bang-theory-2007/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2014/10/431311-1024x576.jpg" alt="The Big Bang Theory (2007–2019)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">8</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +6</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/the-big-bang-theory-2007/">The Big Bang Theory (2007–2019)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge hbo">HBO</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/lust-stories-3-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Lust_Stories_3_2026_poster.jpg" alt="Lust Stories 3 (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">9</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +8</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/lust-stories-3-2026/">Lust Stories 3 (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/matchbox-the-movie-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Matchbox_The_Movie_2026_poster.jpg" alt="Matchbox The Movie (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">10</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +18</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/matchbox-the-movie-2026/">Matchbox The Movie (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/koffee-with-karan-2004/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Koffee_with_Karan_2004_poster-1.jpg" alt="Koffee with Karan (2004-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">11</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +19</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/koffee-with-karan-2004/">Koffee with Karan (2004-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge hotstar">Hotstar</span>                        <span class="badge lang">Hindi</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/the-love-hypothesis-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/The_Love_Hypothesis_2026_poster.jpg" alt="The Love Hypothesis (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">12</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +20</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/the-love-hypothesis-2026/">The Love Hypothesis (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/fall-2-deadpoint-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Fall_2_Deadpoint_2026_poster.jpg" alt="Fall 2 Deadpoint (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">13</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +21</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/fall-2-deadpoint-2026/">Fall 2 Deadpoint (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/runner-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Runner_2026_poster.jpg" alt="Runner (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">14</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +21</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/runner-2026/">Runner (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/visionquest-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/VisionQuest_2026_poster-2.jpg" alt="VisionQuest (2026-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">15</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +21</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/visionquest-2026/">VisionQuest (2026-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge disney">Disney+</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/house-of-the-dragon-2022/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/House_of_the_Dragon_2022_poster-2.jpg" alt="House of the Dragon (2022-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">16</div>
+                <div class="movement down"><span class="icon icon-caret-down"></span> -7</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/house-of-the-dragon-2022/">House of the Dragon (2022-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge hbo">HBO</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/modha-rathri-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Modha_Rathri_2026_poster.jpg.jpg" alt="Modha Rathri (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">17</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +23</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/modha-rathri-2026/">Modha Rathri (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                        <span class="badge netflix">Netflix</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/drishyam-3-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/06/Drishyam_3_2026_poster.jpg" alt="Drishyam 3 (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">18</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +20</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/drishyam-3-2026/">Drishyam 3 (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Malayalam</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/khalifa-the-ruler-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Khalifa_The_Ruler_2026_poster.jpg" alt="Khalifa: The Ruler (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">19</div>
+                <div class="movement new"><span class="icon icon-rocket"></span> New</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/khalifa-the-ruler-2026/">Khalifa: The Ruler (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/hunkkaar-the-roar-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Hunkkaar_The_Roar_2026_poster.jpg" alt="Hunkkaar: The Roar (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">20</div>
+                <div class="movement new"><span class="icon icon-rocket"></span> New</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/hunkkaar-the-roar-2026/">Hunkkaar: The Roar (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge hotstar">Hotstar</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/chumbak-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Chumbak_2026_poster.jpg.jpg" alt="Chumbak (2026-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">21</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +3</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/chumbak-2026/">Chumbak (2026-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge netflix">Netflix</span>                        <span class="badge lang">Hindi</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/dark-matter-2024/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Dark_Matter_2024_poster-2.jpg" alt="Dark Matter (2024-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">22</div>
+                <div class="movement down"><span class="icon icon-caret-down"></span> -3</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/dark-matter-2024/">Dark Matter (2024-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge appletv">Apple TV+</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/insidious-out-of-the-further-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Insidious_Out_Of_The_Further_2026_poster.jpg" alt="Insidious Out Of The Further (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">23</div>
+                <div class="movement new"><span class="icon icon-rocket"></span> New</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/insidious-out-of-the-further-2026/">Insidious Out Of The Further (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/man-of-war-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Man_Of_War_2026_poster.jpg" alt="Man Of War (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">24</div>
+                <div class="movement new"><span class="icon icon-rocket"></span> New</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/man-of-war-2026/">Man Of War (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/the-rookie-2018/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/05/The_Rookie_2018_poster.jpg" alt="The Rookie (2018-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">25</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +1</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/the-rookie-2018/">The Rookie (2018-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                        <span class="badge hulu">Hulu</span>                                            </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/irumudi-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Irumudi_2026_poster.jpg" alt="Irumudi (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">26</div>
+                <div class="movement new"><span class="icon icon-rocket"></span> New</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/irumudi-2026/">Irumudi (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                        <span class="badge netflix">Netflix</span>                        <span class="badge lang">Telugu</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/hope-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Hope_2026_poster.jpg" alt="Hope (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">27</div>
+                <div class="movement new"><span class="icon icon-rocket"></span> New</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/hope-2026/">Hope (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Korean</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/neagley-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Neagley_2026_poster.jpg" alt="Neagley (2026-)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">28</div>
+                <div class="movement up"><span class="icon icon-caret-up"></span> +9</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/neagley-2026/">Neagley (2026-)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge tv">TV Series</span>
+                                                                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/vishwanath-sons-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Vishwanath_Sons_2026_poster.jpg" alt="Vishwanath &#038; Sons (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">29</div>
+                <div class="movement down"><span class="icon icon-caret-down"></span> -21</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/vishwanath-sons-2026/">Vishwanath &#038; Sons (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                        <span class="badge netflix">Netflix</span>                        <span class="badge lang">Tamil</span>                    </div>
+                </div>
+            </div>
+                        <div class="trending-card">
+                <a href="https://www.mojaloss.stream/baby-do-die-do-2026/">
+                    <div class="poster-wrapper">
+                        <img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Baby_Do_Die_Do_2026_poster.jpg" alt="Baby Do Die Do (2026)">
+                        <div class="poster-overlay"></div>
+                    </div>
+                </a>
+                <div class="rank-badge">30</div>
+                <div class="movement new"><span class="icon icon-rocket"></span> New</div>
+                <div class="card-content">
+                    <h3 class="card-title"><a href="https://www.mojaloss.stream/baby-do-die-do-2026/">Baby Do Die Do (2026)</a></h3>
+                    <div class="card-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+            </div>
+                    </div>
+
+        <div class="trending-list active" id="listView">
+                        <div class="list-item">
+                <div class="list-rank">1</div>
+                <a href="https://www.mojaloss.stream/spider-man-brand-new-day-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Spider-Man_Brand_New_Day_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/spider-man-brand-new-day-2026/">Spider-Man Brand New Day (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +4</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">2</div>
+                <a href="https://www.mojaloss.stream/lanterns-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Lanterns_2026_poster-1-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/lanterns-2026/">Lanterns (2026-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge hbo">HBO</span>                                            </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +2</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">3</div>
+                <a href="https://www.mojaloss.stream/reacher-2022/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Reacher_2022_poster-2-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/reacher-2022/">Reacher (2022-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement same"><span class="icon icon-minus"></span> Same</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">4</div>
+                <a href="https://www.mojaloss.stream/modern-family-2009/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2017/05/635997964131885243848734375_modern-1-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/modern-family-2009/">Modern Family (2009– )</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +3</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">5</div>
+                <a href="https://www.mojaloss.stream/awarapan-2-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Awarapan_2_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/awarapan-2-2026/">Awarapan 2 (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +13</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">6</div>
+                <a href="https://www.mojaloss.stream/ted-lasso-2020/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Ted_Lasso_2020_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/ted-lasso-2020/">Ted Lasso (2020-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge appletv">Apple TV+</span>                                            </div>
+                </div>
+                <div class="list-movement same"><span class="icon icon-minus"></span> Same</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">7</div>
+                <a href="https://www.mojaloss.stream/mobland-2025/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/MobLand_2025_poster-3-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/mobland-2025/">MobLand (2025-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge hotstar">Hotstar</span>                                            </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +13</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">8</div>
+                <a href="https://www.mojaloss.stream/the-big-bang-theory-2007/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2014/10/431311-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/the-big-bang-theory-2007/">The Big Bang Theory (2007–2019)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge hbo">HBO</span>                                            </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +6</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">9</div>
+                <a href="https://www.mojaloss.stream/lust-stories-3-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Lust_Stories_3_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/lust-stories-3-2026/">Lust Stories 3 (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +8</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">10</div>
+                <a href="https://www.mojaloss.stream/matchbox-the-movie-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Matchbox_The_Movie_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/matchbox-the-movie-2026/">Matchbox The Movie (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +18</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">11</div>
+                <a href="https://www.mojaloss.stream/koffee-with-karan-2004/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Koffee_with_Karan_2004_poster-1-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/koffee-with-karan-2004/">Koffee with Karan (2004-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge hotstar">Hotstar</span>                        <span class="badge lang">Hindi</span>                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +19</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">12</div>
+                <a href="https://www.mojaloss.stream/the-love-hypothesis-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/The_Love_Hypothesis_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/the-love-hypothesis-2026/">The Love Hypothesis (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +20</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">13</div>
+                <a href="https://www.mojaloss.stream/fall-2-deadpoint-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Fall_2_Deadpoint_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/fall-2-deadpoint-2026/">Fall 2 Deadpoint (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +21</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">14</div>
+                <a href="https://www.mojaloss.stream/runner-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Runner_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/runner-2026/">Runner (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +21</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">15</div>
+                <a href="https://www.mojaloss.stream/visionquest-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/VisionQuest_2026_poster-2-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/visionquest-2026/">VisionQuest (2026-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge disney">Disney+</span>                                            </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +21</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">16</div>
+                <a href="https://www.mojaloss.stream/house-of-the-dragon-2022/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/House_of_the_Dragon_2022_poster-2-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/house-of-the-dragon-2022/">House of the Dragon (2022-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge hbo">HBO</span>                                            </div>
+                </div>
+                <div class="list-movement down"><span class="icon icon-caret-down"></span> -7</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">17</div>
+                <a href="https://www.mojaloss.stream/modha-rathri-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Modha_Rathri_2026_poster.jpg-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/modha-rathri-2026/">Modha Rathri (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                        <span class="badge netflix">Netflix</span>                                            </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +23</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">18</div>
+                <a href="https://www.mojaloss.stream/drishyam-3-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/06/Drishyam_3_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/drishyam-3-2026/">Drishyam 3 (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Malayalam</span>                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +20</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">19</div>
+                <a href="https://www.mojaloss.stream/khalifa-the-ruler-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Khalifa_The_Ruler_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/khalifa-the-ruler-2026/">Khalifa: The Ruler (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+                <div class="list-movement new"><span class="icon icon-rocket"></span> New</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">20</div>
+                <a href="https://www.mojaloss.stream/hunkkaar-the-roar-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Hunkkaar_The_Roar_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/hunkkaar-the-roar-2026/">Hunkkaar: The Roar (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge hotstar">Hotstar</span>                                            </div>
+                </div>
+                <div class="list-movement new"><span class="icon icon-rocket"></span> New</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">21</div>
+                <a href="https://www.mojaloss.stream/chumbak-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Chumbak_2026_poster.jpg-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/chumbak-2026/">Chumbak (2026-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge netflix">Netflix</span>                        <span class="badge lang">Hindi</span>                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +3</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">22</div>
+                <a href="https://www.mojaloss.stream/dark-matter-2024/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Dark_Matter_2024_poster-2-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/dark-matter-2024/">Dark Matter (2024-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge appletv">Apple TV+</span>                                            </div>
+                </div>
+                <div class="list-movement down"><span class="icon icon-caret-down"></span> -3</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">23</div>
+                <a href="https://www.mojaloss.stream/insidious-out-of-the-further-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Insidious_Out_Of_The_Further_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/insidious-out-of-the-further-2026/">Insidious Out Of The Further (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement new"><span class="icon icon-rocket"></span> New</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">24</div>
+                <a href="https://www.mojaloss.stream/man-of-war-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Man_Of_War_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/man-of-war-2026/">Man Of War (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement new"><span class="icon icon-rocket"></span> New</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">25</div>
+                <a href="https://www.mojaloss.stream/the-rookie-2018/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/05/The_Rookie_2018_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/the-rookie-2018/">The Rookie (2018-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                        <span class="badge hulu">Hulu</span>                                            </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +1</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">26</div>
+                <a href="https://www.mojaloss.stream/irumudi-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Irumudi_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/irumudi-2026/">Irumudi (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                        <span class="badge netflix">Netflix</span>                        <span class="badge lang">Telugu</span>                    </div>
+                </div>
+                <div class="list-movement new"><span class="icon icon-rocket"></span> New</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">27</div>
+                <a href="https://www.mojaloss.stream/hope-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/10/Hope_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/hope-2026/">Hope (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Korean</span>                    </div>
+                </div>
+                <div class="list-movement new"><span class="icon icon-rocket"></span> New</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">28</div>
+                <a href="https://www.mojaloss.stream/neagley-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Neagley_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/neagley-2026/">Neagley (2026-)</a></div>
+                    <div class="list-meta">
+                        <span class="badge tv">TV</span>
+                                                                    </div>
+                </div>
+                <div class="list-movement up"><span class="icon icon-caret-up"></span> +9</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">29</div>
+                <a href="https://www.mojaloss.stream/vishwanath-sons-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Vishwanath_Sons_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/vishwanath-sons-2026/">Vishwanath &#038; Sons (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                        <span class="badge netflix">Netflix</span>                        <span class="badge lang">Tamil</span>                    </div>
+                </div>
+                <div class="list-movement down"><span class="icon icon-caret-down"></span> -21</div>
+            </div>
+                        <div class="list-item">
+                <div class="list-rank">30</div>
+                <a href="https://www.mojaloss.stream/baby-do-die-do-2026/" class="list-poster"><img src="https://www.mojaloss.stream/wp-content/uploads/2026/09/Baby_Do_Die_Do_2026_poster-150x150.jpg" alt=""></a>
+                <div class="list-info">
+                    <div class="list-title"><a href="https://www.mojaloss.stream/baby-do-die-do-2026/">Baby Do Die Do (2026)</a></div>
+                    <div class="list-meta">
+                        <span class="badge movie">Movie</span>
+                                                <span class="badge lang">Hindi</span>                    </div>
+                </div>
+                <div class="list-movement new"><span class="icon icon-rocket"></span> New</div>
+            </div>
+                    </div>
+
+        <div class="cache-info">Updated: Oct 22, 2026 7:52 PM (Refreshes every 12 hours)</div>
+    </div>
+
+    <script>
+        function toggleView(view) {
+            const gridView = document.getElementById('gridView');
+            const listView = document.getElementById('listView');
+            const buttons = document.querySelectorAll('.view-btn');
+            buttons.forEach(btn => btn.classList.remove('active'));
+            if (view === 'grid') {
+                gridView.classList.add('active');
+                listView.classList.remove('active');
+                buttons[0].classList.add('active');
+            } else {
+                gridView.classList.remove('active');
+                listView.classList.add('active');
+                buttons[1].classList.add('active');
+            }
+        }
+    </script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a4eb350a9d6ac637',t:'MTc5MjcwMDQ3NA=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
