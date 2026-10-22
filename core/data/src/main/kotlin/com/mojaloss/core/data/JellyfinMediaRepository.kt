@@ -323,7 +323,7 @@ class JellyfinMediaRepository(
                 item.copy(
                     posterUrl = item.posterUrl ?: tags?.first?.let { connected.api.imageApi.getItemImageUrl(UUID.fromString(item.id), ImageType.PRIMARY, maxWidth = 720, tag = it) },
                     backdropUrl = item.backdropUrl ?: tags?.second?.let { connected.api.imageApi.getItemImageUrl(UUID.fromString(item.id), ImageType.BACKDROP, maxWidth = 1440, tag = it, imageIndex = 0) },
-                    artworkHeaders = mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+                    artworkHeaders = SessionHeaders.artwork(connected.api.accessToken),
                 )
             }
         })
@@ -1396,9 +1396,9 @@ class JellyfinMediaRepository(
             MediaTitle(
                 id = item.id, title = item.title, kind = item.kind, year = item.year, genre = item.genre,
                 runtimeMs = item.runtimeMs, isPlayable = item.isPlayable, isUpcoming = item.isUpcoming,
-                posterUrl = if (verified) item.posterTag?.let { requireNotNull(connected).api.imageApi.getItemImageUrl(id, ImageType.PRIMARY, maxWidth = 720, tag = it) } else null,
-                backdropUrl = if (verified) item.backdropTag?.let { requireNotNull(connected).api.imageApi.getItemImageUrl(id, ImageType.BACKDROP, maxWidth = 1440, tag = it, imageIndex = 0) } else null,
-                artworkHeaders = if (verified) mapOf("X-Emby-Token" to requireNotNull(requireNotNull(connected).api.accessToken)) else emptyMap(),
+                posterUrl = if (verified) item.posterTag?.let { connected?.api?.imageApi?.getItemImageUrl(id, ImageType.PRIMARY, maxWidth = 720, tag = it) } else null,
+                backdropUrl = if (verified) item.backdropTag?.let { connected?.api?.imageApi?.getItemImageUrl(id, ImageType.BACKDROP, maxWidth = 1440, tag = it, imageIndex = 0) } else null,
+                artworkHeaders = if (verified) SessionHeaders.artwork(connected?.api?.accessToken) else emptyMap(),
                 seriesId = item.seriesId, seasonNumber = item.seasonNumber, episodeNumber = item.episodeNumber,
                 confirmedResumeMs = item.confirmedResumeMs, favorite = item.favorite, watched = item.watched,
                 localProgress = observationScope?.let { watchHistory.progress(it, item.id) },
@@ -1650,7 +1650,7 @@ class JellyfinMediaRepository(
             ) else source.transcodingUrl ?: throw UserVisibleFailure("The service did not return a stream URL.")
             val safeUrl = ServerUrls.sameOriginResource(connected.scope.serverUrl, url)
             val headers = source.requiredHttpHeaders.orEmpty().mapNotNull { (key, value) -> value?.let { key to it } }.toMap() +
-                mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken))
+                (SessionHeaders.playback(connected.api.accessToken) ?: throw UserVisibleFailure(SessionHeaders.SIGNED_OUT))
             val streams = source.mediaStreams.orEmpty()
             val subtitles = streams.filter { it.type == MediaStreamType.SUBTITLE }.mapNotNull { stream ->
                 val label = stream.displayTitle ?: stream.language ?: "Subtitle ${stream.index}"
@@ -1876,13 +1876,13 @@ class JellyfinMediaRepository(
             cast = item.people.orEmpty().filter { it.type == PersonKind.ACTOR }.map {
                 CastMember(it.name.orEmpty(), it.role.orEmpty(), it.primaryImageTag?.let { tag ->
                     connected.api.imageApi.getItemImageUrl(it.id, ImageType.PRIMARY, maxWidth = 240, tag = tag)
-                }, mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+                }, SessionHeaders.artwork(connected.api.accessToken),
                     id = it.id.takeIf { id -> id != UUID(0, 0) }?.toString())
             },
             // Jellyfin critic/community numbers do not prove Rotten Tomatoes source/scale.
             ratings = emptyList(), seriesId = item.seriesId?.toString(), seasonNumber = item.parentIndexNumber, episodeNumber = item.indexNumber,
             confirmedResumeMs = millis(item.userData?.playbackPositionTicks ?: 0), favorite = item.userData?.isFavorite == true, watched = item.userData?.played == true,
-            artworkHeaders = mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+            artworkHeaders = SessionHeaders.artwork(connected.api.accessToken),
             localProgress = watchHistory.progress(connected.scope, item.id.toString()))
     }
 
