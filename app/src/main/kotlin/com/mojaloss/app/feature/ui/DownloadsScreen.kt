@@ -42,6 +42,7 @@ fun DownloadsScreen(
     onPause: (DownloadItem) -> Unit, onResume: (DownloadItem) -> Unit,
     onRetry: (DownloadItem) -> Unit, onRemove: (DownloadItem) -> Unit,
     onSettings: (DownloadSettings) -> Unit, onRetryLibrary: (() -> Unit)? = null,
+    notificationsBlocked: Boolean = false, onOpenNotificationSettings: (() -> Unit)? = null,
 ) {
     val motion = LocalMotionPolicy.current
     val owned = library.items.filter { library.ownerKey != null && it.ownerKey == library.ownerKey }
@@ -55,6 +56,15 @@ fun DownloadsScreen(
             IconButton(onClick = { settingsOpen = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Tune, "Download settings") }
         }
         LazyColumn(Modifier.fillMaxSize().testTag("downloads-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (notificationsBlocked) item(key = "notifications-blocked") {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MojaLossColors.SurfaceHigh)
+                    .padding(horizontal = 12.dp, vertical = 8.dp).testTag("notifications-blocked"), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.NotificationsOff, null, Modifier.size(24.dp), tint = MojaLossColors.Forest) // decorative: text below says it
+                    Text("Notifications are off, so download progress and errors only show here.",
+                        Modifier.weight(1f).padding(horizontal = 12.dp), color = MojaLossColors.SecondaryInk)
+                    onOpenNotificationSettings?.let { open -> TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) { Text("Settings") } }
+                }
+            }
             item(key = "storage") { StorageSummary(library.usedBytes, library.settings.storageLimitBytes, library.freeBytes) }
             if (!library.message.isNullOrBlank()) item(key = "library-message") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

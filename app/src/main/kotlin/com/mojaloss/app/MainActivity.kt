@@ -145,9 +145,14 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
     val downloadFailure by model.downloadFailure.collectAsStateWithLifecycle()
     val homeRecentUploads by model.homeRecentUploads.collectAsStateWithLifecycle()
     val downloadingSeason by model.downloadingSeason.collectAsStateWithLifecycle()
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var notificationsBlocked by remember { mutableStateOf(!NotificationAccess.enabled(activityContext)) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsBlocked = !granted || !NotificationAccess.enabled(activityContext)
+    }
+    LaunchedEffect(foregroundEpoch) { notificationsBlocked = !NotificationAccess.enabled(activityContext) }
     fun requestDownloadNotification() {
-        if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (NotificationAccess.shouldRequest(Build.VERSION.SDK_INT, NotificationAccess.enabled(activityContext)))
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     val motion = rememberMotionPolicy(preferences)
     val confirmation = rememberConfirmationFeedback(preferences)
@@ -588,7 +593,9 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                     onRetry = { model.retryDownload(it.id) },
                                                     onRemove = { model.removeDownload(it.id) },
                                                     onSettings = model::downloadSettings,
-                                                    onRetryLibrary = model::initializeDownloads)
+                                                    onRetryLibrary = model::initializeDownloads,
+                                                    notificationsBlocked = notificationsBlocked,
+                                                    onOpenNotificationSettings = { NotificationAccess.openSettings(activityContext) })
                                             }
                                         }
                                         entry<PlayerRoute>(metadata = mapOf(PLAYBACK_MOTION_KEY to true)) {
