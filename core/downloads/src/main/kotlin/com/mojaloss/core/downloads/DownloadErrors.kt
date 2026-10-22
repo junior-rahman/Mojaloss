@@ -3,6 +3,7 @@ package com.mojaloss.core.downloads
 // Reconstructed from the preserved 0.1.10 bytecode; not recovered original source.
 internal object DownloadErrors {
     const val NETWORK_WAIT = "Waiting for connection"
+    const val SERVICE_TIMEOUT = "Android paused background downloads after its daily time limit. Tap Resume to continue."
 
     fun opening(stage: DownloadOpenStage, lowSpace: Boolean = false): String = when {
         lowSpace -> "Not enough device space to open downloads. Free some space, then tap Retry."
@@ -17,7 +18,9 @@ internal object DownloadErrors {
     /** Private metadata can be stale or malformed; never display arbitrary persisted exception text. */
     fun restored(problem: String): String = when (problem) {
         NETWORK_WAIT -> NETWORK_WAIT
+        // A restart loses the retry timer; show a plain interrupted message with Retry.
         "Android paused background downloads. Tap Resume to continue.",
+        SERVICE_TIMEOUT,
         "Open the app and tap Resume to continue downloading",
         "Download preparation stopped. Tap Retry to continue.",
         "This download could not be removed. Tap Remove again to retry.",
