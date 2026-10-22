@@ -53,6 +53,9 @@ import com.mojaloss.core.ui.*
 import com.mojaloss.core.ui.motion.*
 import kotlinx.serialization.Serializable
 import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalConfiguration
+import com.mojaloss.app.adaptive.AdaptiveWindowInfo
+import com.mojaloss.app.adaptive.ListDetailSceneStrategy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -313,8 +316,13 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                 LocalCatalogLoadMore provides if (preview) null else model::loadMore,
                                 LocalErrorReportCopy provides if (preview) null else copyErrorReport,
                             ) {
+                                val windowConfig = LocalConfiguration.current
+                                val supportingPane = AdaptiveWindowInfo(windowConfig.screenWidthDp.toFloat(), windowConfig.screenHeightDp.toFloat())
+                                    .supportsSupportingPane && !fullscreenPlayer
+                                val listDetail = remember(supportingPane) { ListDetailSceneStrategy<NavKey>(supportingPane) }
                                 NavDisplay(
                                     modifier = Modifier.weight(1f), backStack = stack, onBack = { back() },
+                                    sceneStrategy = listDetail,
                                     // Do not retain an outgoing player/trailer surface for decoration.
                                     transitionSpec = { pageTransition(motion, (initialState.entries + targetState.entries)
                                         .any { it.metadata[PLAYBACK_MOTION_KEY] == true }) },
@@ -323,7 +331,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                     predictivePopTransitionSpec = { _ -> pageTransition(motion, (initialState.entries + targetState.entries)
                                         .any { it.metadata[PLAYBACK_MOTION_KEY] == true }) },
                                     entryProvider = entryProvider {
-                                        entry<ShellRoute> {
+                                        entry<ShellRoute>(metadata = mapOf(ListDetailSceneStrategy.LIST_PANE to true)) {
                                             val homeQuery = CatalogQuery(Destination.HOME)
                                             val destination = overlayName?.let(Destination::valueOf) ?: Destination.HOME
                                             val requestedQuery = when (destination) {
@@ -437,7 +445,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                 }
                                             }
                                         }
-                                        entry<TitleRoute> { route ->
+                                        entry<TitleRoute>(metadata = mapOf(ListDetailSceneStrategy.DETAIL_PANE to true)) { route ->
                                             LaunchedEffect(route.id, connected?.scope) { if (connected != null) model.loadTitle(route.id) }
                                             val title = model.knownTitle(route.id)
                                             AdaptiveContentPane(Modifier.safeDrawingPadding()) {

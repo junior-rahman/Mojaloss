@@ -69,9 +69,10 @@ fun AdaptiveAppScaffold(
         HingeSafePane(fold, Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 // Classify the usable window/pane, not a hardcoded device's screen dimensions.
-                if (maxWidth >= 840.dp) {
+                val chrome = navigationChrome(maxWidth.value)
+                if (chrome != NavigationChrome.BOTTOM_BAR) {
                     Row(Modifier.fillMaxSize()) {
-                        Box(Modifier.width(112.dp).fillMaxHeight()) {
+                        Box(Modifier.width(if (chrome == NavigationChrome.WIDE_RAIL) 112.dp else 88.dp).fillMaxHeight()) {
                             if (railNavigation != null) railNavigation()
                             else SageRail(selected, onDestination)
                         }
