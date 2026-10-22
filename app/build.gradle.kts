@@ -1,9 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Signing: read from a local, git-ignored keystore.properties or MOJALOSS_* env vars. Never commit secrets.
+// TODO(Juel): swap in the original rebuild key (cert 3d7ae182...) when recovered, and decide the final
+// release package name. Release applicationId is intentionally unchanged until then.
+val signingProps = Properties().apply {
+    rootProject.file("keystore.properties").takeIf { it.isFile }?.inputStream()?.use(::load)
+}
+fun signingValue(key: String, env: String): String? = signingProps.getProperty(key) ?: System.getenv(env)
+val signingStore = signingValue("storeFile", "MOJALOSS_STORE_FILE")
 
 android {
     namespace = "com.mojaloss.app"
@@ -12,16 +23,33 @@ android {
         applicationId = "com.mojaloss.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.1.17"
+        versionCode = 19
+        versionName = "0.1.18"
         resValue("string", "app_name", "MojaLoss")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    signingConfigs {
+        if (signingStore != null) create("mojaloss") {
+            storeFile = file(signingStore)
+            storePassword = signingValue("storePassword", "MOJALOSS_STORE_PASSWORD")
+            keyAlias = signingValue("keyAlias", "MOJALOSS_KEY_ALIAS")
+            keyPassword = signingValue("keyPassword", "MOJALOSS_KEY_PASSWORD")
+        }
+    }
     buildTypes {
-        debug { applicationIdSuffix = ".rebuild"; resValue("string", "app_name", "MojaLoss Rebuild") }
-        release { isMinifyEnabled = false }
+        debug {
+            applicationIdSuffix = ".rebuild"; resValue("string", "app_name", "MojaLoss Rebuild")
+            signingConfigs.findByName("mojaloss")?.let { signingConfig = it }
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Unsigned unless keystore.properties / env vars are present.
+            signingConfigs.findByName("mojaloss")?.let { signingConfig = it }
+        }
     }
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
 }
