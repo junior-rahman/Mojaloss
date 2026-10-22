@@ -70,10 +70,30 @@ private const val PLAYBACK_MOTION_KEY = "MojaLoss.playback"
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
+    /** Set from composition: true only while a video is actually playing in the player view. */
+    internal var pictureInPictureEligible = false
+        set(value) { if (field != value) { field = value; updatePictureInPicture() } }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { MojaLossTheme { MojaLossRoot(application as MojaLossApplication) } }
+    }
+
+    private fun pictureInPictureParams() = android.app.PictureInPictureParams.Builder()
+        .setAspectRatio(android.util.Rational(16, 9))
+        .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(pictureInPictureEligible).setSeamlessResizeEnabled(true) }
+        .build()
+
+    private fun updatePictureInPicture() {
+        if (PictureInPicturePolicy.supported(this)) runCatching { setPictureInPictureParams(pictureInPictureParams()) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ auto-enters from the params above; older versions enter here.
+        if (PictureInPicturePolicy.shouldEnterOnLeave(Build.VERSION.SDK_INT, pictureInPictureEligible, PictureInPicturePolicy.supported(this)))
+            runCatching { enterPictureInPictureMode(pictureInPictureParams()) }
     }
 }
 
@@ -223,6 +243,13 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                     }
                     DisposableEffect(model) { onDispose { model.setDownloadsVisible(false) } }
                     if (fullscreenPlayer || stack.lastOrNull() == PlayerRoute) LandscapePlayerOrientation()
+                    val playbackPhase = player?.snapshot?.collectAsStateWithLifecycle()?.value?.phase
+                    val videoVisible = fullscreenPlayer || stack.lastOrNull() == PlayerRoute || (stack.lastOrNull() is TitleRoute && player != null)
+                    val pipEligible = PictureInPicturePolicy.eligible(videoVisible, playbackPhase == PlaybackPhase.PLAYING)
+                    DisposableEffect(activityContext, pipEligible) {
+                        (activityContext as? MainActivity)?.pictureInPictureEligible = pipEligible
+                        onDispose { (activityContext as? MainActivity)?.pictureInPictureEligible = false }
+                    }
                     SystemChrome(fullscreenPlayer || stack.lastOrNull() == PlayerRoute)
                     LaunchedEffect(homeVisible, connected?.scope, preview, foregroundEpoch) {
                         model.setHomeFeedActive(homeVisible && connected != null && !preview)
