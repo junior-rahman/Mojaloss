@@ -60,6 +60,7 @@ class Media3MainPlayerController(
         )
         .setHandleAudioBecomingNoisy(true)
         .build()
+        .also { PlaybackSessionRegistry.attach(context, it) }
 
     private val state = MutableStateFlow(PlaybackSnapshot())
     override val snapshot: StateFlow<PlaybackSnapshot> = state.asStateFlow()
@@ -342,6 +343,7 @@ class Media3MainPlayerController(
         released = true
         compatibleJob?.cancel()
         samplingJob.cancel()
+        PlaybackSessionRegistry.detach(exoPlayer)
         exoPlayer.release()
         val client = httpClient
         // Closing active/idle TLS sockets on the main thread triggers NetworkOnMainThreadException;

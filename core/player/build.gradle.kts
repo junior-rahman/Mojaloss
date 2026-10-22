@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.media3.hls)
     implementation(libs.media3.dash)
     implementation(libs.media3.okhttp)
+    api(libs.media3.session)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.17")
 }
