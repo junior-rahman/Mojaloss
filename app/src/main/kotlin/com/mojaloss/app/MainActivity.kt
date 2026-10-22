@@ -53,7 +53,8 @@ import com.mojaloss.core.ui.*
 import com.mojaloss.core.ui.motion.*
 import kotlinx.serialization.Serializable
 import kotlinx.coroutines.delay
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import com.mojaloss.app.adaptive.AdaptiveWindowInfo
 import com.mojaloss.app.adaptive.ListDetailSceneStrategy
 import kotlinx.coroutines.Dispatchers
@@ -80,10 +81,18 @@ class MainActivity : ComponentActivity() {
         setContent { MojaLossTheme { MojaLossRoot(application as MojaLossApplication) } }
     }
 
-    private fun pictureInPictureParams() = android.app.PictureInPictureParams.Builder()
-        .setAspectRatio(android.util.Rational(16, 9))
-        .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(pictureInPictureEligible).setSeamlessResizeEnabled(true) }
-        .build()
+    private fun pictureInPictureParams(): android.app.PictureInPictureParams {
+        val builder = android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9))
+        window?.decorView?.let { view ->
+            val bounds = android.graphics.Rect(); view.getGlobalVisibleRect(bounds)
+            if (!bounds.isEmpty) builder.setSourceRectHint(bounds)
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setAutoEnterEnabled(pictureInPictureEligible)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
 
     private fun updatePictureInPicture() {
         if (PictureInPicturePolicy.supported(this)) runCatching { setPictureInPictureParams(pictureInPictureParams()) }
@@ -171,7 +180,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
     }
     LaunchedEffect(foregroundEpoch) { notificationsBlocked = !NotificationAccess.enabled(activityContext) }
     fun requestDownloadNotification() {
-        if (NotificationAccess.shouldRequest(Build.VERSION.SDK_INT, NotificationAccess.enabled(activityContext)))
+        if (Build.VERSION.SDK_INT >= 33 && NotificationAccess.shouldRequest(Build.VERSION.SDK_INT, NotificationAccess.enabled(activityContext)))
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     val motion = rememberMotionPolicy(preferences)
@@ -348,9 +357,11 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                 LocalCatalogLoadMore provides if (preview) null else model::loadMore,
                                 LocalErrorReportCopy provides if (preview) null else copyErrorReport,
                             ) {
-                                val windowConfig = LocalConfiguration.current
-                                val supportingPane = AdaptiveWindowInfo(windowConfig.screenWidthDp.toFloat(), windowConfig.screenHeightDp.toFloat())
-                                    .supportsSupportingPane && !fullscreenPlayer
+                                val windowSize = LocalWindowInfo.current.containerSize
+                                val windowDensity = LocalDensity.current
+                                val supportingPane = with(windowDensity) {
+                                    AdaptiveWindowInfo(windowSize.width.toDp().value, windowSize.height.toDp().value)
+                                }.supportsSupportingPane && !fullscreenPlayer
                                 val listDetail = remember(supportingPane) { ListDetailSceneStrategy<NavKey>(supportingPane) }
                                 NavDisplay(
                                     modifier = Modifier.weight(1f), backStack = stack, onBack = { back() },
