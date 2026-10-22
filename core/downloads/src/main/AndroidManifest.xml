@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Required: WifiDownloadScheduler uses JobInfo.setPersisted(true) so queued downloads resume after reboot.
+         Android rejects persisted jobs without this permission. Kept on purpose (audit item 12 retracted). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application>
         <service android:name="com.mojaloss.core.downloads.OfflineDownloadService"
