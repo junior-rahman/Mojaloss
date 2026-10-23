@@ -599,37 +599,45 @@ class AppViewModel(
         }
     }
 
-    /** Page 1 replaces; later pages append. Kind switch restarts paging. */
-    fun loadPlatformTitles(platformId: Long, kind: MediaKind, more: Boolean = false) {
+    private val _platformFilters = MutableStateFlow<Map<Long, PlatformFilter>>(emptyMap())
+    /** Filter/sort choice per platform, kept for this app session. */
+    val platformFilters = _platformFilters.asStateFlow()
+    fun setPlatformFilter(platformId: Long, filter: PlatformFilter) { _platformFilters.value = _platformFilters.value + (platformId to filter) }
+
+    /** Loads movies and series pages together (bounded) so All/Movies/Series and filters work client-side. */
+    fun loadPlatformTitles(platformId: Long, more: Boolean = false, force: Boolean = false) {
         val scope = currentScope() ?: return
         val current = _platformTitles.value
-        val same = current.platformId == platformId && current.kind == kind
-        if (more && (!same || current.nextPage == null || platformTitlesJob?.isActive == true)) return
-        if (!more && same && current.status == ContentStatus.READY && current.titles.isNotEmpty()) return
+        val same = current.platformId == platformId
+        if (platformTitlesJob?.isActive == true && same && !force) return
+        if (!more && !force && same && current.status == ContentStatus.READY) return
+        if (more && (!same || (current.moviesNext == null && current.seriesNext == null))) return
         platformTitlesJob?.cancel()
-        val page = if (more) current.nextPage!! else 1
-        _platformTitles.value = if (more) current.copy(loadingMore = true, message = null)
-            else StreamingPlatformTitlesState(platformId, kind, ContentStatus.LOADING)
+        val base = if (more && same) current else StreamingPlatformTitlesState(platformId)
+        _platformTitles.value = if (more) base.copy(loadingMore = true, message = null) else base
         platformTitlesJob = viewModelScope.launch {
-            // Matches can be sparse; keep paging until something visible arrives (bounded).
-            var next: Int? = page
-            var gathered = emptyList<MediaTitle>()
-            var total = current.total
+            var state = base
             var failure: String? = null
-            var pagesRead = 0
-            while (next != null && pagesRead < 4 && gathered.size < 12) {
-                when (val result = repository.streamingPlatformTitles(platformId, kind, next)) {
-                    is OperationResult.Success -> { gathered = gathered + result.value.titles; next = result.value.nextPage; total = result.value.total }
-                    is OperationResult.Failure -> { failure = result.message; break }
+            var rounds = 0
+            val before = state.movies.size + state.series.size
+            // Matches can be sparse; keep paging (max 3 rounds) until something new arrives.
+            while (rounds < 3 && (state.moviesNext != null || state.seriesNext != null) && state.movies.size + state.series.size - before < 12) {
+                for (kind in listOf(MediaKind.MOVIE, MediaKind.SERIES)) {
+                    val page = (if (kind == MediaKind.MOVIE) state.moviesNext else state.seriesNext) ?: continue
+                    when (val r = repository.streamingPlatformTitles(platformId, kind, page)) {
+                        is OperationResult.Success -> state = if (kind == MediaKind.MOVIE)
+                            state.copy(movies = (state.movies + r.value.titles).distinctBy { it.id }, moviesNext = r.value.nextPage)
+                            else state.copy(series = (state.series + r.value.titles).distinctBy { it.id }, seriesNext = r.value.nextPage)
+                        is OperationResult.Failure -> failure = r.message
+                    }
                 }
-                pagesRead++
+                if (failure != null) break
+                rounds++
             }
             if (currentScope() != scope) return@launch
-            val base = if (more) _platformTitles.value.titles else emptyList()
-            val merged = (base + gathered).distinctBy { it.id }
-            _platformTitles.value = StreamingPlatformTitlesState(platformId, kind,
-                if (failure != null && merged.isEmpty()) ContentStatus.ERROR else ContentStatus.READY,
-                merged, if (failure != null) _platformTitles.value.nextPage ?: next else next, total, false, failure)
+            val empty = state.movies.isEmpty() && state.series.isEmpty()
+            _platformTitles.value = state.copy(status = if (failure != null && empty) ContentStatus.ERROR else ContentStatus.READY,
+                loadingMore = false, message = failure)
         }
     }
 

@@ -417,7 +417,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                     holder.SaveableStateProvider("home") {
                                                         CompositionLocalProvider(
                                                             LocalCatalogRefresh provides if (preview) null else ({
-                                                                model.refresh(); model.loadHomeResume(force = true)
+                                                                model.refresh(); model.loadHomeResume(force = true); model.loadStreamingPlatforms(force = true)
                                                             }),
                                                             LocalCatalogLoadMore provides if (preview || overlayName != null) null else model::loadMore,
                                                         ) {
@@ -612,15 +612,17 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                             }
                                         }
                                         entry<PlatformRoute> { route ->
-                                            LaunchedEffect(route.id) { model.loadPlatformTitles(route.id, platformTitles.kind.takeIf { platformTitles.platformId == route.id } ?: MediaKind.MOVIE) }
+                                            val platformFilters by model.platformFilters.collectAsStateWithLifecycle()
+                                            LaunchedEffect(route.id) { model.loadPlatformTitles(route.id) }
                                             AdaptiveContentPane(Modifier.safeDrawingPadding()) {
                                                 com.mojaloss.app.feature.ui.PlatformTitlesScreen(
                                                     streamingPlatforms.platforms.firstOrNull { it.id == route.id }
                                                         ?: com.mojaloss.core.model.StreamingPlatform(route.id, route.name, "", 0),
                                                     if (platformTitles.platformId == route.id) platformTitles else com.mojaloss.core.model.StreamingPlatformTitlesState(route.id),
-                                                    onKind = { kind -> model.loadPlatformTitles(route.id, kind) },
-                                                    onMore = { model.loadPlatformTitles(route.id, platformTitles.kind, more = true) },
-                                                    onRetry = { model.loadPlatformTitles(route.id, platformTitles.kind) },
+                                                    filter = platformFilters[route.id] ?: com.mojaloss.core.model.PlatformFilter(),
+                                                    onFilter = { model.setPlatformFilter(route.id, it) },
+                                                    onMore = { model.loadPlatformTitles(route.id, more = true) },
+                                                    onRetry = { model.loadPlatformTitles(route.id, force = true) },
                                                     onTitle = ::openTitle, onBack = { back() })
                                             }
                                         }

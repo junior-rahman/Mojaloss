@@ -61,6 +61,10 @@ data class MediaTitle(
     val trendingRank: Int? = null,
     /** Parent series name for episodes (server SeriesName); null for movies or legacy rows. */
     val seriesTitle: String? = null,
+    /** Jellyfin PremiereDate as epoch day (null when the server has none). */
+    val releaseEpochDay: Long? = null,
+    /** Jellyfin CommunityRating (0–10), only when the server provides it. */
+    val communityRating: Float? = null,
 ) {
     val resumePositionMs: Long get() = localProgress?.let { if (it.ended) 0 else it.positionMs } ?: confirmedResumeMs
     val isWatched: Boolean get() = watched || localProgress?.ended == true
