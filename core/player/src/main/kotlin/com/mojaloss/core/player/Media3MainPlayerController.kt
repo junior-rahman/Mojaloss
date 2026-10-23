@@ -29,7 +29,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -345,14 +344,7 @@ class Media3MainPlayerController(
         samplingJob.cancel()
         PlaybackSessionRegistry.detach(exoPlayer)
         exoPlayer.release()
-        val client = httpClient
-        // Closing active/idle TLS sockets on the main thread triggers NetworkOnMainThreadException;
-        // run teardown on IO independent of scope so onCleared() cleanup always finishes.
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { client.dispatcher.cancelAll() }
-            runCatching { client.connectionPool.evictAll() }
-            runCatching { client.dispatcher.executorService.shutdown() }
-        }
+        releaseTransport(httpClient)
         selections = emptyMap()
     }
 
@@ -527,3 +519,20 @@ internal class PlaybackObservationGate {
 
     fun reset() { previous = null }
 }
+
+/**
+ * Closing pooled TLS sockets sends a close_notify alert (network I/O). On the main thread that is
+ * a fatal NetworkOnMainThreadException (0.1.18 crash report, stage=idle, after leaving the player).
+ */
+internal fun releaseTransport(client: okhttp3.OkHttpClient, runner: (Runnable) -> Unit = TRANSPORT_RELEASER) {
+    runner(Runnable {
+        runCatching { client.dispatcher.cancelAll() }
+        runCatching { client.connectionPool.evictAll() }
+        runCatching { client.dispatcher.executorService.shutdown() }
+    })
+}
+
+private val TRANSPORT_RELEASER: (Runnable) -> Unit = { task ->
+    Thread(task, "mojaloss-player-transport-release").apply { isDaemon = true }.start()
+}
+
