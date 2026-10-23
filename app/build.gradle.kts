@@ -88,3 +88,8 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
     debugImplementation(libs.compose.test.manifest)
 }
+
+// Compose preview screenshots need the debug-only ui-test-manifest host activity.
+tasks.withType<Test>().matching { it.name.contains("Release") }.configureEach {
+    filter.excludeTestsMatching("*DownloadsDesignPreviewTest")
+}
