@@ -584,6 +584,25 @@ class AppViewModel(
             }
         }
     }
+    private val _siteToday = MutableStateFlow(SiteTodayState())
+    val siteToday = _siteToday.asStateFlow()
+    private var siteTodayJob: Job? = null
+    /** Public site feed (New today / 4K); the repository never polls more than once per 15 minutes. */
+    fun loadSiteToday(force: Boolean = false) {
+        val scope = currentScope() ?: return
+        if (siteTodayJob?.isActive == true) return
+        if (!force && _siteToday.value.status == ContentStatus.READY) return
+        if (_siteToday.value.entries.isEmpty()) _siteToday.value = SiteTodayState(ContentStatus.LOADING)
+        siteTodayJob = viewModelScope.launch {
+            val result = runCatching { repository.siteToday(force) }.getOrNull()
+            if (currentScope() != scope) return@launch
+            _siteToday.value = when (result) {
+                is OperationResult.Success -> SiteTodayState(ContentStatus.READY, result.value)
+                else -> SiteTodayState(ContentStatus.ERROR, _siteToday.value.entries, "The server took too long. Other rows are fine.")
+            }
+        }
+    }
+
     /** Website platform row; hidden on empty or error (never blocks Home). */
     fun loadStreamingPlatforms(force: Boolean = false) {
         val scope = currentScope() ?: return

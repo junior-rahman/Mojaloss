@@ -123,6 +123,9 @@ fun HomeScreen(
     banner: (@Composable () -> Unit)? = null,
     /** No validated internet: hide every row that needs the server instead of showing errors. */
     offline: Boolean = false,
+    siteToday: com.mojaloss.core.model.SiteTodayState? = null,
+    onRequestSiteToday: (() -> Unit)? = null,
+    onSiteTodayRetry: (() -> Unit)? = null,
 ) {
     val titles = snapshot.titles.distinctBy { it.id }
     val motion = LocalMotionPolicy.current
@@ -208,6 +211,9 @@ fun HomeScreen(
             if (!offline && streamingPlatforms != null) item(key = "streaming-platforms") {
                 StreamingPlatformRow(streamingPlatforms, onRequestStreamingPlatforms, onStreamingPlatformSelected)
             }
+            if (!offline && siteToday != null) item(key = "site-new-today") {
+                SiteTodayRow(SiteRowKind.NEW_TODAY, siteToday, onRequestSiteToday, onSiteTodayRetry, onTitle)
+            }
             if (!offline) HomeShelfKind.entries.forEach { kind ->
                 if (kind in shelfStates || onRequestShelf != null && !snapshot.isDemo) item(key = "shelf:${kind.name}") {
                     HomeCatalogShelf(kind, shelfStates[kind] ?: HomeShelfState(), snapshot.isConnectionVerified, feedActive, onTitle,
@@ -215,11 +221,15 @@ fun HomeScreen(
                         onShelfSeeAll?.let { callback -> { source -> callback(kind, source) } })
                 }
             }
+            if (!offline && siteToday != null && siteToday.upgradedTo4k.isNotEmpty()) item(key = "site-4k") {
+                SiteTodayRow(SiteRowKind.UPGRADED_4K, siteToday, null, null, onTitle)
+            }
             if (!offline) item(key = "collections-bottom") { CollectionSection(platformState, shelfSourceIds, onPlatformSelected) }
             if (!offline && !snapshot.isDemo && (recentUploadsState != null || onRequestRecentUploads != null)) item(key = "recent-uploads-bottom") {
                 RecentUploadsSection(recentUploadsState ?: HomeResumeState(), snapshot.isConnectionVerified,
                     onTitle, onRecentUploadsSeeAll, onRequestRecentUploads)
             }
+            if (onSeeAll != null) item(key = "browse-library") { BrowseLibraryCard(onSeeAll) }
         }
     }
 }
@@ -801,6 +811,7 @@ fun SettingsScreen(preferences: AppPreferences, accountName: String?, onPreferen
             // Keep update access independent of server/account availability.
             item { OutlinedButton(onClick = { showSignOut = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(14.dp)) { Icon(Icons.Outlined.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sign out") } }
         }
+        item { RequestReportRow() }
         if (onCheckUpdates != null) item {
             GlassSurface(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1112,14 +1123,15 @@ private fun ObserveCatalogDemand(snapshot: CatalogSnapshot, interactions: androi
 }
 
 @Composable
-internal fun PosterCard(title: MediaTitle, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PosterCard(title: MediaTitle, onClick: () -> Unit, modifier: Modifier = Modifier, badge: PosterBadge? = null) {
     val interactions = remember { MutableInteractionSource() }
     val motion = LocalMotionPolicy.current
     val metadata = listOfNotNull(title.year?.takeIf { it in 1888..2100 }?.toString(), title.genre.takeIf(String::isNotBlank)).joinToString(" · ")
     Box(modifier.fillMaxWidth().aspectRatio(3f / 4f).motionPressFeedback(interactions, motion).clip(RoundedCornerShape(15.dp))
         .clickable(interactionSource = interactions, indication = ripple(), onClickLabel = "Open ${title.title}", onClick = onClick)
-        .semantics { contentDescription = listOf(title.title, metadata).filter(String::isNotBlank).joinToString(" · ") }) {
+        .semantics { contentDescription = listOfNotNull(title.title, metadata, badge?.spoken).filter(String::isNotBlank).joinToString(" · ") }) {
         TitleArtwork(title, Modifier.fillMaxSize().testTag("poster-artwork-${title.id}"))
+        if (badge != null) PosterBadges(badge, Modifier.align(Alignment.TopStart).padding(8.dp))
         // Artwork remains the whole card. The measured caption has guaranteed contrast;
         // a fading scrim continues beneath it without a separate under-image tile.
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {

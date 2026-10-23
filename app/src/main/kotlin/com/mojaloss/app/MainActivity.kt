@@ -165,6 +165,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
     val platforms by model.platforms.collectAsStateWithLifecycle()
     val platformPreview by model.platformPreview.collectAsStateWithLifecycle()
     val streamingPlatforms by model.streamingPlatforms.collectAsStateWithLifecycle()
+    val siteToday by model.siteToday.collectAsStateWithLifecycle()
     val platformTitles by model.platformTitles.collectAsStateWithLifecycle()
     val profile by model.profile.collectAsStateWithLifecycle()
     val homeShelves by model.homeShelves.collectAsStateWithLifecycle()
@@ -417,7 +418,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                     holder.SaveableStateProvider("home") {
                                                         CompositionLocalProvider(
                                                             LocalCatalogRefresh provides if (preview) null else ({
-                                                                model.refresh(); model.loadHomeResume(force = true); model.loadStreamingPlatforms(force = true)
+                                                                model.refresh(); model.loadHomeResume(force = true); model.loadStreamingPlatforms(force = true); model.loadSiteToday(force = true)
                                                             }),
                                                             LocalCatalogLoadMore provides if (preview || overlayName != null) null else model::loadMore,
                                                         ) {
@@ -456,6 +457,9 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                                 streamingPlatforms = if (preview || !online) null else streamingPlatforms,
                                                                 offline = !online && !preview,
                                                                 onRequestStreamingPlatforms = { if (connected != null && !preview) model.loadStreamingPlatforms() },
+                                                                siteToday = if (preview || !online) null else siteToday,
+                                                                onRequestSiteToday = { if (connected != null && !preview) model.loadSiteToday() },
+                                                                onSiteTodayRetry = { if (connected != null && !preview) model.loadSiteToday(force = true) },
                                                                 onStreamingPlatformSelected = { platform -> navigate(PlatformRoute(platform.id, platform.name)) },
                                                                 banner = if (preview) null else homeBanner(online, appUpdate, ::openUpdates,
                                                                     downloadLibrary.items.size) { navigate(DownloadsRoute) },
@@ -468,12 +472,9 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                                 })
                                                         }
                                                     }
-                                                    if (shellVisible && overlayName == null) ExtendedFloatingActionButton(
+                                                    if (shellVisible && overlayName == null) com.mojaloss.app.feature.ui.SearchPill(
                                                         onClick = { overlayName = Destination.SEARCH.name },
-                                                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("home-search"),
-                                                        containerColor = MojaLossColors.Forest, contentColor = MojaLossColors.OnForest,
-                                                        icon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                                                        text = { Text("Search") })
+                                                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp).testTag("home-search"))
                                                 }
                                             }
                                             if (sheetVisible) ModalBottomSheet(
