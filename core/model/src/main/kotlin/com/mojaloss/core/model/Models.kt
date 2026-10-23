@@ -181,7 +181,12 @@ data class PlaybackSnapshot(
     val audioTrackId: String? = null,
     val subtitleTrackId: String? = null,
     val error: String? = null,
-    val playbackSpeed: Float = 1f
+    val playbackSpeed: Float = 1f,
+    /** Connection lost while streaming: keep playing the buffer and resume loading on reconnect. */
+    val waitingForNetwork: Boolean = false,
+    val bufferedAheadMs: Long = 0,
+    /** Repeated rebuffering: offer "Download this to watch smoothly" (rate-limited). */
+    val suggestDownload: Boolean = false,
 )
 data class PlaybackObservation(
     val scope: SessionScope,

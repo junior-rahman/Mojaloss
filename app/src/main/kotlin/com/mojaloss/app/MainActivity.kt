@@ -335,6 +335,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                 onPreviousEpisode = { model.playAdjacentEpisode(false, controller.snapshot.value.mediaId) },
                                 onNextEpisode = { model.playAdjacentEpisode(true, controller.snapshot.value.mediaId) },
                                 onRetryEpisodes = { model.loadEpisodeNavigation() },
+                                onDownloadSuggested = activePlaybackTitle?.let { title -> { downloadTitle(title) } },
                                 onFullscreenChanged = { fullscreenPlayer = it },
                                 retainedSurface = retainedSurface, lifecycleOwner = lifecycleOwner)
                         }
@@ -666,7 +667,8 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                             val activePlayer = player
                                             if (activePlayer != null) MainPlayerScreen(activePlayer, onBack = { back() },
                                                 onReplay = model::replayActive, retainedSurface = retainedSurface,
-                                                lifecycleOwner = lifecycleOwner)
+                                                lifecycleOwner = lifecycleOwner,
+                                                onDownloadSuggested = activePlaybackTitle?.let { title -> { downloadTitle(title) } })
                                             else Column(Modifier.padding(20.dp)) {
                                                 Text(if (preparing) "Preparing video…" else "Playback ended.")
                                                 TextButton(onClick = { back() }) { Text("Back to title") }

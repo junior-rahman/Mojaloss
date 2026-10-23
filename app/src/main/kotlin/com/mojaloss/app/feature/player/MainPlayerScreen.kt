@@ -133,6 +133,7 @@ fun MainPlayerScreen(
     onFullscreenChanged: ((Boolean) -> Unit)? = null,
     retainedSurface: RetainedPlayerSurface? = null,
     lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current,
+    onDownloadSuggested: (() -> Unit)? = null,
 ) {
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
     val audio by controller.audioOptions.collectAsStateWithLifecycle()
@@ -167,6 +168,7 @@ fun MainPlayerScreen(
             // pause/reprepare the retained controller or close a supplied surface.
         }
     }
+    Box(Modifier.fillMaxSize()) {
     MainPlayerContent(
         title = controller.mediaTitle, snapshot = snapshot, audio = audio, subtitles = subtitles,
         canSeek = controller.exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
@@ -204,6 +206,9 @@ fun MainPlayerScreen(
             )
         }
     )
+    StreamingStatusOverlay(snapshot, onDownload = onDownloadSuggested?.let { download -> { download(); controller.consumeDownloadSuggestion() } },
+        onDismiss = controller::consumeDownloadSuggestion, modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
+    }
 }
 
 private enum class GestureAxis { SEEK, BRIGHTNESS, VOLUME }
@@ -890,3 +895,30 @@ internal fun spokenTime(ms: Long): String {
 
 internal fun shouldAutoHideControls(overlay: Boolean, phase: PlaybackPhase, optionsOpen: Boolean, scrubbing: Boolean, accessibilityEnabled: Boolean): Boolean =
     overlay && phase == PlaybackPhase.PLAYING && !optionsOpen && !scrubbing && !accessibilityEnabled
+
+/** Subtle connection status: "Offline — playing buffered 42s" and the slow-network download offer. */
+@Composable
+private fun StreamingStatusOverlay(snapshot: com.mojaloss.core.model.PlaybackSnapshot, onDownload: (() -> Unit)?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (snapshot.waitingForNetwork) com.mojaloss.core.ui.GlassSurface(Modifier.testTag("player-offline-indicator"), cornerRadius = 14.dp) {
+            Text(offlineStatusText(snapshot.bufferedAheadMs), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium, color = Color.White)
+        }
+        if (snapshot.suggestDownload && onDownload != null) com.mojaloss.core.ui.GlassSurface(Modifier.testTag("player-download-suggestion"), cornerRadius = 16.dp) {
+            Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Slow connection. Download this to watch smoothly.", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                TextButton(onClick = onDownload, modifier = Modifier.heightIn(min = 48.dp)) { Text("Download") }
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+            }
+        }
+    }
+}
+
+internal fun offlineStatusText(bufferedAheadMs: Long): String {
+    val seconds = bufferedAheadMs / 1000
+    return when {
+        seconds <= 0 -> "Offline — waiting for connection"
+        seconds < 60 -> "Offline — playing buffered ${seconds}s"
+        else -> "Offline — playing buffered ${seconds / 60}m ${seconds % 60}s"
+    }
+}

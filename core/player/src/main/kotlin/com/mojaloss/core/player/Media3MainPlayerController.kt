@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.DataSource
 import com.mojaloss.core.model.MainPlayerController
+import com.mojaloss.core.model.MediaKind
 import com.mojaloss.core.model.PlaybackDescriptor
 import com.mojaloss.core.model.PlaybackObservation
 import com.mojaloss.core.model.PlaybackPhase
@@ -58,6 +59,7 @@ class Media3MainPlayerController(
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
         )
         .setHandleAudioBecomingNoisy(true)
+        .setLoadControl(StreamingBufferPolicy.loadControl())
         .build()
         .also { PlaybackSessionRegistry.attach(context, it) }
 
@@ -91,6 +93,20 @@ class Media3MainPlayerController(
     private var compatiblePending = false
     private var compatibleJob: Job? = null
     private val samplingJob: Job
+    private var waitingForNetwork = false
+    @Volatile private var networkUp = true
+    private var suggestDownload = false
+    private var wasReady = false
+    private val mainHandler = android.os.Handler(Looper.getMainLooper())
+    private val connectivity = context.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+    private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+            val up = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            networkUp = up
+            if (up) mainHandler.post { onNetworkRestored() }
+        }
+        override fun onLost(network: android.net.Network) { networkUp = false }
+    }
 
     init {
         checkMainThread()
@@ -135,6 +151,13 @@ class Media3MainPlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Streaming network loss is not fatal: keep the position and reload when back online.
+                if (descriptor?.offlineCacheKey == null && StreamingRetryPolicy.isNetworkPlaybackError(error.errorCode)) {
+                    waitingForNetwork = true
+                    publish()
+                    if (networkUp) mainHandler.postDelayed({ onNetworkRestored() }, 3_000)
+                    return
+                }
                 progress.failSeek()
                 if (CompatibleStreamPolicy.isDecodeFailure(error.errorCode) && requestCompatibleStream(errorMessage(error))) return
                 requestedPlay = false
@@ -143,6 +166,13 @@ class Media3MainPlayerController(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val source = descriptor
+                if (playbackState == Player.STATE_BUFFERING && wasReady && exoPlayer.playWhenReady && source != null &&
+                    slowNetworkAdvisor.onRebuffer(source.title.id, SystemClock.elapsedRealtime(),
+                        source.offlineCacheKey == null && source.title.kind in setOf(MediaKind.MOVIE, MediaKind.EPISODE))) {
+                    suggestDownload = true
+                }
+                if (playbackState == Player.STATE_READY) wasReady = true
                 if (playbackState == Player.STATE_ENDED) {
                     requestedPlay = false
                     val observed = progress.lastAdvancingPositionMs
@@ -156,6 +186,7 @@ class Media3MainPlayerController(
                 if (!playWhenReady) emitObservation(paused = true)
             }
         })
+        runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
         samplingJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive && !released) {
                 sample()
@@ -215,7 +246,8 @@ class Media3MainPlayerController(
                 error = "This download is not available. Download it again when connected.")
             return
         } else GuardedMediaDataSourceFactory(httpClient, source.sessionScope.serverUrl, source.headers)
-        val sourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val sourceFactory = DefaultMediaSourceFactory(dataSourceFactory).setLoadErrorHandlingPolicy(ResilientLoadErrorPolicy())
+        wasReady = false; suggestDownload = false; waitingForNetwork = false
         val item = MediaItem.Builder().setMediaId(source.title.id)
             .setUri(source.streamUrl)
             .setCustomCacheKey(source.offlineCacheKey)
@@ -344,6 +376,8 @@ class Media3MainPlayerController(
         samplingJob.cancel()
         PlaybackSessionRegistry.detach(exoPlayer)
         exoPlayer.release()
+        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+        mainHandler.removeCallbacksAndMessages(null)
         releaseTransport(httpClient)
         selections = emptyMap()
     }
@@ -362,7 +396,10 @@ class Media3MainPlayerController(
             }
         }
         publish()
-        if (appActive && !restoring && requestedPlay && recoveryClock.preparationTimedOut(now)) {
+        if (waitingForNetwork || !networkUp) {
+            // Offline: playing from buffer or waiting; never show a fatal stall/timeout screen.
+            recoveryClock.restartStallTimer(now)
+        } else if (appActive && !restoring && requestedPlay && recoveryClock.preparationTimedOut(now)) {
             failWithRecovery("This video could not start. Retry once, or go back.")
         } else if (PlaybackRecoveryPolicy.shouldOfferRecovery(
                 state.value.phase, requestedPlay, appActive, restoring,
@@ -407,6 +444,17 @@ class Media3MainPlayerController(
         return true
     }
 
+    /** Reload after reconnect from the current position (ExoPlayer keeps it across errors). */
+    private fun onNetworkRestored() {
+        if (released || !waitingForNetwork) return
+        if (exoPlayer.playerError != null) { exoPlayer.prepare(); exoPlayer.playWhenReady = requestedPlay }
+        waitingForNetwork = false
+        recoveryClock.restartStallTimer(SystemClock.elapsedRealtime())
+        publish()
+    }
+
+    /** The UI showed (or dismissed) the download suggestion. */
+    fun consumeDownloadSuggestion() { suggestDownload = false; publish() }
     private fun failWithRecovery(message: String) {
         progress.failSeek()
         requestedPlay = false
@@ -433,7 +481,7 @@ class Media3MainPlayerController(
 
     private fun publish(message: String? = null) {
         if (released || descriptor == null) return
-        val error = if (compatiblePending) null else message ?: timeoutMessage ?: exoPlayer.playerError?.let(::errorMessage)
+        val error = if (compatiblePending) null else message ?: timeoutMessage ?: exoPlayer.playerError?.takeUnless { waitingForNetwork }?.let(::errorMessage)
         val phase = when {
             compatiblePending -> PlaybackPhase.PREPARING
             error != null -> PlaybackPhase.ERROR
@@ -451,7 +499,10 @@ class Media3MainPlayerController(
             lastAdvancingPositionMs = progress.lastAdvancingPositionMs ?: 0L,
             audioTrackId = selectedTrackId(C.TRACK_TYPE_AUDIO),
             subtitleTrackId = selectedTrackId(C.TRACK_TYPE_TEXT), error = error,
-            playbackSpeed = exoPlayer.playbackParameters.speed
+            playbackSpeed = exoPlayer.playbackParameters.speed,
+            waitingForNetwork = waitingForNetwork || (!networkUp && descriptor?.offlineCacheKey == null),
+            bufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0),
+            suggestDownload = suggestDownload,
         )
     }
 
@@ -501,6 +552,8 @@ class Media3MainPlayerController(
 
     private companion object {
         const val UNSUPPORTED_FORMAT_MESSAGE = "This video format is not supported on this device."
+        /** Shared across sessions so the suggestion cooldown survives switching titles. */
+        val slowNetworkAdvisor = SlowNetworkAdvisor()
         val supportedSubtitleMimeTypes = setOf(MimeTypes.TEXT_VTT, MimeTypes.APPLICATION_TTML,
             MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_SSA)
     }
