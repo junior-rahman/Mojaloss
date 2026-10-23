@@ -49,6 +49,8 @@ class DownloadsDesignPreviewTest {
     @androidx.compose.runtime.Composable private fun screen() = DownloadsScreen(sample, {}, {}, {}, {}, {}, {}, {})
 
     private fun render(file: String, dark: Boolean, design: @androidx.compose.runtime.Composable () -> Unit) {
+        // ui-test-manifest (host activity) is debug-only; previews render in the debug unit-test run.
+        org.junit.Assume.assumeTrue(com.mojaloss.app.BuildConfig.DEBUG)
         rule.setContent {
             MojaLossTheme(darkTheme = dark) {
                 MojaLossBackdrop(Modifier.fillMaxSize()) {
