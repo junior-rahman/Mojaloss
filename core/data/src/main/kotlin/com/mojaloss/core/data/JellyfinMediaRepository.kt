@@ -95,6 +95,9 @@ class JellyfinMediaRepository(
     private val homeShelfPermits = Semaphore(2)
     private val websiteTrendingMutex = Mutex()
     private var websiteTrendingCache: TimedTitles? = null
+    private val websitePlatformMutex = Mutex()
+    private data class TimedPlatforms(val at: Long, val directory: WebsitePlatformDirectory)
+    @Volatile private var websitePlatformCache: TimedPlatforms? = null
     private val shelfMetadataMutex = Mutex()
     private val libraryViewsMutex = Mutex()
     private val shelfQueryMutexes = ConcurrentHashMap<String, Mutex>()
@@ -605,6 +608,53 @@ class JellyfinMediaRepository(
             }
             values
         } }
+
+    override suspend fun streamingPlatforms(force: Boolean): OperationResult<List<StreamingPlatform>> =
+        request("Could not load platforms.", diagnosticStage = "home_platform_sources") { connected ->
+            websitePlatformDirectory(connected, force)?.platforms.orEmpty()
+        }
+
+    private suspend fun websitePlatformDirectory(connected: ActiveSession, force: Boolean): WebsitePlatformDirectory? =
+        websitePlatformMutex.withLock {
+            // Platform pages exist only on the mojaloss.stream website; other servers show no row.
+            if (!WebsiteTrending.supported(connected.scope.serverUrl)) return@withLock null
+            val now = System.currentTimeMillis()
+            websitePlatformCache?.takeIf { !force && now - it.at in 0 until CATALOG_FRESHNESS_MILLIS }?.let { return@withLock it.directory }
+            val directory = boundedRead(connected) { WebsitePlatforms.fetchDirectory() } ?: return@withLock null
+            websitePlatformCache = TimedPlatforms(now, directory)
+            directory
+        }
+
+    override suspend fun streamingPlatformTitles(platformId: Long, kind: MediaKind, page: Int): OperationResult<StreamingPlatformPage> =
+        request("Could not load this platform. Try again.", diagnosticStage = "home_platform_titles") { connected ->
+            require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
+            val directory = websitePlatformDirectory(connected, false)
+                ?: throw UserVisibleFailure("Platforms are not available on this server.")
+            if (directory.platforms.none { it.id == platformId }) throw UserVisibleFailure("This platform changed. Go back and try again.")
+            val posts = boundedRead(connected) { WebsitePlatforms.fetchPosts(platformId, directory.tvShowsId, kind, page) }
+            val permits = Semaphore(3)
+            val titles = coroutineScope {
+                posts.posts.map { post -> async { permits.withPermit { matchLibraryTitle(connected, post.name, post.year, kind) } } }
+                    .awaitAll().filterNotNull().distinctBy { it.id }
+            }
+            StreamingPlatformPage(titles, (page + 1).takeIf { it <= posts.totalPages }, posts.total)
+        }
+
+    /** Website labels map to a library item only by unique exact name, year and kind. */
+    private suspend fun matchLibraryTitle(connected: ActiveSession, name: String, year: Int?, kind: MediaKind): MediaTitle? {
+        val type = if (kind == MediaKind.MOVIE) BaseItemKind.MOVIE else BaseItemKind.SERIES
+        val result = boundedRead(connected) {
+            connected.api.itemsApi.getItems(userId = UUID.fromString(connected.account.id),
+                searchTerm = name, recursive = true, startIndex = 0, limit = 20, includeItemTypes = listOf(type),
+                fields = catalogFields, enableUserData = true, enableImages = true, imageTypeLimit = 1).content
+        }
+        if (result.startIndex != 0 || result.items.size > 20 || result.totalRecordCount > result.items.size) return null
+        val match = result.items.singleOrNull { item ->
+            WebsiteTrending.name(item.name.orEmpty()) == WebsiteTrending.name(name) &&
+                (year == null || (item.productionYear ?: item.premiereDate?.year) == year) && item.type == type
+        }
+        return match?.let { title(it, connected) }
+    }
 
     private suspend fun websiteTrendingPage(connected: ActiveSession, start: Int, force: Boolean): HomeShelfPage = websiteTrendingMutex.withLock {
         val now = System.currentTimeMillis()

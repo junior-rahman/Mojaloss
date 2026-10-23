@@ -30,6 +30,12 @@ interface MediaRepository {
         OperationResult.Success(emptyList())
     suspend fun platformTitles(sourceId: String, force: Boolean = false): OperationResult<List<MediaTitle>> =
         OperationResult.Success(emptyList())
+    /** Platform categories the mojaloss.stream website publishes (empty for other servers). */
+    suspend fun streamingPlatforms(force: Boolean = false): OperationResult<List<StreamingPlatform>> =
+        OperationResult.Success(emptyList())
+    /** One website page of a platform's movies or series, matched to unique library items. */
+    suspend fun streamingPlatformTitles(platformId: Long, kind: MediaKind, page: Int): OperationResult<StreamingPlatformPage> =
+        OperationResult.Success(StreamingPlatformPage(emptyList(), null, 0))
     /** One visible, server-category-backed Home shelf; this never selects the main catalog. */
     suspend fun homeShelf(kind: HomeShelfKind, sourceId: String? = null, startIndex: Int = 0,
         force: Boolean = false): OperationResult<HomeShelfPage> =
