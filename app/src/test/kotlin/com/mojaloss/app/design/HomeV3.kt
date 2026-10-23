@@ -27,6 +27,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.mojaloss.app.feature.ui.platformLogo
 import com.mojaloss.core.ui.MojaLossColors
 
@@ -212,6 +215,149 @@ private val collHues = listOf(listOf(0xFF8A6A2A, 0xFF3A2A10), listOf(0xFF7A1E2A,
                         Text(if (st == "NEW") "Auto-downloaded · ready offline · 38 min" else "Watched · 41 min", style = T3.meta, color = MojaLossColors.SecondaryInk)
                     }
                     Icon(if (st == "NEW") Icons.Outlined.DownloadDone else Icons.Outlined.CheckCircle, null, tint = MojaLossColors.Forest)
+                }
+            }
+        }
+    }
+}
+
+/* ---------------- Home v4: robustness pass (states, long titles, font scale, Browse entry) ---------------- */
+
+@Composable private fun HeaderAll(title: String, action: String? = "All") = Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(title, Modifier.weight(1f).semantics { heading() }, style = T3.title, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    action?.let { Row(Modifier.clip(CircleShape).padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(it, style = T3.meta, color = MojaLossColors.Ink); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = MojaLossColors.Ink) } }
+}
+@Composable private fun SeeAllTile(w: Dp, h: Dp) = Glass(Modifier.size(w, h), R16) {
+    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Outlined.GridView, null, tint = MojaLossColors.Ink); Text("See all", style = T3.card, color = MojaLossColors.Ink) }
+}
+@Composable private fun Skel(w: Dp, h: Dp, r: Dp = 16.dp) = Box(Modifier.size(w, h).clip(RoundedCornerShape(r)).background(MojaLossColors.Ink.copy(alpha = .08f)))
+@Composable private fun SkeletonRow(w: Dp, h: Dp) = Column {
+    Skel(140.dp, 16.dp, 6.dp); Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { repeat(4) { Skel(w, h) } }
+}
+@Composable private fun Banner(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String, action: String?) = Glass(Modifier.fillMaxWidth(), R20) {
+    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MojaLossColors.Ink)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { Text(title, style = T3.card, color = MojaLossColors.Ink); Text(body, style = T3.meta, color = MojaLossColors.SecondaryInk) }
+        action?.let { Text(it, Modifier.clip(CircleShape).background(MojaLossColors.Forest).padding(horizontal = 14.dp, vertical = 10.dp), style = T3.card, color = MojaLossColors.OnForest) }
+    }
+}
+@Composable private fun BrowseFooter() = Glass(Modifier.fillMaxWidth().heightIn(min = 56.dp), R20) {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.GridView, null, tint = MojaLossColors.Ink)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { Text("Browse the full library", style = T3.card, color = MojaLossColors.Ink); Text("11,786 titles · filters by genre, year, language", style = T3.meta, color = MojaLossColors.SecondaryInk) }
+        Icon(Icons.Outlined.ChevronRight, null, tint = MojaLossColors.Ink)
+    }
+}
+
+private val longToday = sampleToday.toMutableList().also { it[0] = it[0].copy(name = "Outlander: Blood of My Blood — The Extended Collector's Edition") }
+
+@Composable fun HomeV4(wide: Boolean, mode: String = "ready") = Box(Modifier.fillMaxSize()) {
+    val cw = if (wide) 210.dp else 168.dp; val pw = if (wide) 132.dp else 112.dp
+    val offline = mode == "offline"
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 28.dp else 18.dp).padding(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        Column {
+            TopBar()
+            when (mode) {
+                "loading" -> { Skel(if (wide) 780.dp else 375.dp, if (wide) 300.dp else 320.dp, 28.dp) }
+                "offline" -> Banner(Icons.Outlined.CloudOff, "You're offline", "Showing downloads. Online rows return automatically.", null)
+                else -> if (wide) Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                    Box(Modifier.weight(1.15f)) { Featured(300.dp) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Column { HeaderAll("Continue watching", null); Strip { sampleContinue.forEachIndexed { i, t -> Artwork(t, cw, 16f / 9f, progress = listOf(.62f, .85f, .2f)[i]) } } }
+                        Logos()
+                        Column { HeaderAll("New today"); Strip { longToday.forEach { Artwork(it.copy(sub = ""), 104.dp, 2f / 3f) } } }
+                    }
+                } else Featured(320.dp)
+            }
+        }
+        when (mode) {
+            "loading" -> { SkeletonRow(cw, cw * 9 / 16); Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { repeat(6) { Skel(52.dp, 52.dp) } }; SkeletonRow(pw, pw * 3 / 2) }
+            "offline" -> {
+                Column { HeaderAll("Continue watching · downloaded", null); Strip { sampleContinue.takeLast(1).forEach { Artwork(it, cw, 16f / 9f, progress = .2f) } } }
+                Column { HeaderAll("Downloads"); Strip { (sample4k.take(2) + sampleToday.take(2)).forEach { Artwork(it.copy(sub = "Ready offline"), pw, 2f / 3f) } } }
+            }
+            else -> {
+                if (!wide) {
+                    Column { HeaderAll("Continue watching", null); Strip { sampleContinue.forEachIndexed { i, t -> Artwork(t, cw, 16f / 9f, progress = listOf(.62f, .85f, .2f)[i]) } } }
+                    Logos()
+                    if (mode == "error") Banner(Icons.Outlined.ErrorOutline, "New today didn't load", "The server took too long. Other rows are fine.", "Retry")
+                    else Column { HeaderAll("New today"); Strip { longToday.forEach { Artwork(it.copy(sub = ""), pw, 2f / 3f) }; SeeAllTile(pw, pw * 3 / 2) } }
+                }
+                Column { HeaderAll("Trending"); Strip(12.dp) { (sample4k.take(2) + sampleToday.drop(2)).forEachIndexed { i, t -> Artwork(t.copy(sub = if (t.sub == "Series") "Series" else "Movie · ${t.sub}"), if (wide) 300.dp else 250.dp, 16f / 10f, rank = i + 1) } } }
+                Column { HeaderAll("Recently upgraded to 4K"); Strip { sample4k.forEach { Artwork(it, pw, 2f / 3f) }; SeeAllTile(pw, pw * 3 / 2) } }
+                Column { HeaderAll("Collections"); Strip(12.dp) { sampleCollections.forEachIndexed { i, (n, c) -> Collection(n, c, collHues[i]) } } }
+                Column { HeaderAll("Coming soon", "Calendar"); Strip { sampleComing.forEach { Coming(it) } } }
+                BrowseFooter()
+            }
+        }
+    }
+    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(120.dp).background(Brush.verticalGradient(listOf(Color.Transparent, MojaLossColors.Porcelain.copy(alpha = .92f)))))
+    SearchPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp).heightIn(min = 52.dp).semantics { contentDescription = "Search" })
+}
+
+/** Three phone states side by side. */
+@Composable fun HomeV4States() = Row(Modifier.fillMaxSize()) {
+    listOf("loading" to "LOADING · skeletons", "offline" to "OFFLINE · downloads only", "error" to "ERROR · row retry").forEach { (m, l) ->
+        Box(Modifier.weight(1f).fillMaxHeight().border(.5.dp, MojaLossColors.GlassRim)) {
+            HomeV4(false, m)
+            Text(l, Modifier.align(Alignment.TopCenter).padding(top = 60.dp).clip(CircleShape).background(Color(0xE6101814)).padding(horizontal = 10.dp, vertical = 4.dp), style = T3.badge, color = Color.White)
+        }
+    }
+}
+
+@Composable fun SeriesDetailV4() = Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Box(Modifier.fillMaxWidth().height(340.dp).background(Brush.linearGradient(listOf(Color(0xFF557A4E), Color(0xFF243A2B), Color(0xFF0B110E))))) {
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .35f), .3f to Color.Transparent, 1f to MojaLossColors.Porcelain)))
+            Box(Modifier.padding(16.dp).size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = .4f)), contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Color.White) }
+            Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { NewEp("S2 E6"); FourK() }
+                Text("Outlander: Blood of My Blood", style = T3.display, color = MojaLossColors.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Drama · 2025 · 2 seasons · English · Subtitles: EN, ES", style = T3.meta, color = MojaLossColors.SecondaryInk, maxLines = 2)
+            }
+        }
+        Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Mint).padding(vertical = 13.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.PlayArrow, null, tint = Color(0xFF14301F)); Text(" Play S2 E6", style = T3.card, color = Color(0xFF14301F)) }
+                listOf(Icons.Outlined.Download to "Download season", Icons.Outlined.Add to "My List").forEach { (i, d) ->
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(MojaLossColors.ControlGlass.copy(alpha = .6f)).border(.75.dp, MojaLossColors.GlassRim, CircleShape), contentAlignment = Alignment.Center) { Icon(i, d, tint = MojaLossColors.Ink) } }
+            }
+            Glass(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Wifi, null, tint = MojaLossColors.Forest)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("Auto-download new episodes · Wi-Fi", style = T3.card, color = MojaLossColors.Ink)
+                        Text("Keeps the next 2 · uses 1.4 GB of 41 GB free · never on mobile data", style = T3.meta, color = MojaLossColors.SecondaryInk)
+                    }
+                    Switch(true, {}, Modifier.semantics { contentDescription = "Auto-download new episodes on Wi-Fi" }, colors = SwitchDefaults.colors(checkedTrackColor = MojaLossColors.Forest, checkedThumbColor = MojaLossColors.OnForest))
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Season 2", "Season 1").forEachIndexed { i, s ->
+                Text(s, Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (i == 0) MojaLossColors.Sage else Color.Transparent).border(.75.dp, MojaLossColors.GlassRim, CircleShape).padding(horizontal = 16.dp, vertical = 11.dp),
+                    style = T3.meta, color = if (i == 0) MojaLossColors.SelectedInk else MojaLossColors.Ink) } }
+            data class Ep(val n: Int, val name: String, val state: String, val p: Float? = null)
+            listOf(Ep(6, "The Long Road North Through the Highlands in Winter", "new"), Ep(5, "Kinship", "downloading", .46f), Ep(4, "A Wager", "queued"), Ep(3, "Oaths", "done")).forEach { e ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(128.dp, 72.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Color(0xFF5B3A29), Color(0xFF0B110E))))) {
+                        if (e.state == "new") Box(Modifier.padding(6.dp)) { NewEp("S2 E${e.n}") }
+                        e.p?.let { p -> Box(Modifier.align(Alignment.BottomStart).padding(6.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = .25f))) { Box(Modifier.fillMaxWidth(p).fillMaxHeight().background(Mint)) } }
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("${e.n}. ${e.name}", style = T3.card, color = MojaLossColors.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(when (e.state) { "new" -> "Auto-downloaded · ready offline · 58 min"; "downloading" -> "Downloading · 46% · Wi-Fi"; "queued" -> "Waiting for Wi-Fi"; else -> "Watched · 54 min" },
+                            style = T3.meta, color = MojaLossColors.SecondaryInk)
+                    }
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        when (e.state) {
+                            "downloading" -> CircularProgressIndicator({ .46f }, Modifier.size(26.dp), color = MojaLossColors.Forest, strokeWidth = 2.5.dp)
+                            "queued" -> Icon(Icons.Outlined.Schedule, "Queued", tint = MojaLossColors.SecondaryInk)
+                            "done" -> Icon(Icons.Outlined.CheckCircle, "Watched", tint = MojaLossColors.Forest)
+                            else -> Icon(Icons.Outlined.DownloadDone, "Downloaded", tint = MojaLossColors.Forest)
+                        }
+                    }
                 }
             }
         }
