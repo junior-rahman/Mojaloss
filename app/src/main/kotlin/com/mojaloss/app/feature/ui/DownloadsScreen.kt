@@ -68,9 +68,9 @@ fun DownloadsScreen(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("downloads-screen")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ArrowBack, "Back to Home") }
+            IconButton(onClick = onClose, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.ArrowBack, "Back to Home", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
             Text("Downloads", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = { settingsOpen = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Tune, "Download settings") }
+            IconButton(onClick = { settingsOpen = true }, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.Tune, "Download settings", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
         }
         LazyColumn(Modifier.fillMaxSize().testTag("downloads-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (notificationsBlocked) item(key = "notifications-blocked") {

@@ -37,6 +37,9 @@ import com.mojaloss.core.model.ContentStatus
 import com.mojaloss.core.model.MediaTitle
 import com.mojaloss.core.model.SiteTodayEntry
 import com.mojaloss.core.model.SiteTodayState
+import com.mojaloss.core.ui.v4Round
+import com.mojaloss.core.ui.v4ChipColors
+import com.mojaloss.core.ui.V4Title
 import com.mojaloss.core.ui.GlassSurface
 import com.mojaloss.core.ui.MojaLossColors
 
@@ -97,14 +100,14 @@ internal fun SiteTodayRow(kind: SiteRowKind, state: SiteTodayState, onRequest: (
 }
 
 @Composable
-internal fun RowError(title: String, body: String, onRetry: () -> Unit) = GlassSurface(Modifier.fillMaxWidth()) {
+internal fun RowError(title: String, body: String, onRetry: () -> Unit, action: String = "Retry") = GlassSurface(Modifier.fillMaxWidth()) {
     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.ErrorOutline, null, tint = MojaLossColors.Ink)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = MojaLossColors.Ink)
             Text(body, style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Text("Retry") }
+        TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Text(action) }
     }
 }
 

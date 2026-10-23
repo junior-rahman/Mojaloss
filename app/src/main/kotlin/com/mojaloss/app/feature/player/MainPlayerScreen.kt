@@ -11,6 +11,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -112,6 +114,9 @@ import com.mojaloss.core.model.PlaybackPhase
 import com.mojaloss.core.model.PlaybackSnapshot
 import com.mojaloss.core.model.TrackOption
 import com.mojaloss.core.player.Media3MainPlayerController
+import com.mojaloss.core.ui.v4Round
+import com.mojaloss.core.ui.v4ChipColors
+import com.mojaloss.core.ui.V4Title
 import com.mojaloss.core.ui.motion.LocalMotionPolicy
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -468,7 +473,7 @@ internal fun MainPlayerContent(
                 }
                 if (showControls) {
                     val backButton: @Composable () -> Unit = {
-                        IconButton(onClick = leavePresentation) {
+                        IconButton(onClick = leavePresentation, modifier = Modifier.v4Round(onArt = true)) {
                             Icon(if (fullscreen && onFullscreenChanged != null) Icons.Outlined.FullscreenExit else Icons.Outlined.ArrowBack,
                                 if (fullscreen && onFullscreenChanged != null) "Exit full screen"
                                 else if (fullscreen) "Back to title" else "Close video", tint = Color.White)
@@ -476,7 +481,7 @@ internal fun MainPlayerContent(
                     }
                     val lockButton: @Composable () -> Unit = {
                         val lockEnabled = snapshot.phase != PlaybackPhase.ERROR && snapshot.phase != PlaybackPhase.ENDED
-                        IconButton(enabled = lockEnabled,
+                        IconButton(enabled = lockEnabled, modifier = Modifier.v4Round(onArt = true),
                             onClick = { preview = null; shortFeedback = null; gestureActive = false; dragPosition = null; locked = true; optionsOpen = false }) {
                             Icon(Icons.Outlined.Lock, "Lock controls", tint = Color.White.copy(alpha = if (lockEnabled) 1f else .4f))
                         }
@@ -494,7 +499,7 @@ internal fun MainPlayerContent(
                         }
                     }
                     val optionsButton: @Composable () -> Unit = {
-                        IconButton(onClick = { reveal(); optionsOpen = true }) {
+                        IconButton(onClick = { reveal(); optionsOpen = true }, modifier = Modifier.v4Round(onArt = true)) {
                             Icon(Icons.Outlined.Settings, "Playback options", tint = Color.White)
                         }
                     }
@@ -520,7 +525,7 @@ internal fun MainPlayerContent(
                         val active = snapshot.phase == PlaybackPhase.PLAYING || snapshot.phase == PlaybackPhase.BUFFERING
                         val playEnabled = snapshot.phase !in listOf(PlaybackPhase.IDLE, PlaybackPhase.PREPARING)
                         IconButton(onClick = { reveal(); onPlayPause() }, enabled = playEnabled,
-                            modifier = Modifier.size(if (compact) 48.dp else 64.dp)) {
+                            modifier = Modifier.size(if (compact) 48.dp else 76.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White.copy(alpha = .16f)).border(.75.dp, Color.White.copy(alpha = .3f), androidx.compose.foundation.shape.CircleShape)) {
                             Icon(if (active) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                 if (active) "Pause" else if (snapshot.phase == PlaybackPhase.ENDED) "Play again" else "Play",
                                 Modifier.size(if (compact) 32.dp else 40.dp), tint = Color.White.copy(alpha = if (playEnabled) 1f else .4f))
@@ -533,7 +538,7 @@ internal fun MainPlayerContent(
                         Slider(value = displayedPosition, onValueChange = { controlsVisible = true; dragPosition = it }, valueRange = 0f..duration,
                             onValueChangeFinished = { dragPosition?.let { if (seekEnabled) onSeek(it.toLong()) }; dragPosition = null; reveal() },
                             enabled = seekEnabled, colors = SliderDefaults.colors(thumbColor = Color.White,
-                                activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .35f)),
+                                activeTrackColor = com.mojaloss.core.ui.V4.Mint, inactiveTrackColor = Color.White.copy(alpha = .25f)),
                             thumb = { Box(Modifier.size(12.dp).background(Color.White, CircleShape)) },
                             track = {
                                 Box(Modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = .35f), CircleShape)) {

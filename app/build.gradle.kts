@@ -23,8 +23,8 @@ android {
         applicationId = "com.mojaloss.android.rebuild"
         minSdk = 26
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.1.22"
+        versionCode = 24
+        versionName = "0.1.23"
         resValue("string", "app_name", "MojaLoss Rebuild")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -194,7 +194,7 @@ fun HomeScreen(
             if (banner != null) item(key = "home-banner") { banner() }
             item(key = "continue") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeading("Continue watching")
+                    RowHeader("Continue watching")
                     if (!offline && resumeState.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(resumeState.message ?: "Couldn’t update progress", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
                         onResumeRetry?.let { retry -> TextButton(onClick = retry) { Text(if (snapshot.isConnectionVerified) "Retry" else "Reconnect") } }
@@ -251,13 +251,10 @@ private fun HomeCatalogShelf(
     val emptyReady = state.status == ContentStatus.READY && titles.isEmpty() && !state.hasMore
     if (!cinematic && (emptyReady || !verified && titles.isEmpty() && state.sources.isEmpty())) { Box(Modifier.fillMaxWidth().height(1.dp).testTag("shelf-anchor-${kind.name}")); return }
     Column(Modifier.testTag("shelf-${kind.name}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(kind.displayName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
-            state.selectedSource?.let { source -> if (onSeeAll != null) TextButton(onClick = { onSeeAll(source) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("See all") } }
-        }
-        if (state.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(state.message ?: "Titles could not load", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
-            onRetry?.let { retry -> TextButton(onClick = retry) { Text(if (verified) "Retry" else "Reconnect") } }
+        RowHeader(kind.displayName, state.selectedSource?.takeIf { onSeeAll != null }?.let { source -> { onSeeAll?.invoke(source); Unit } })
+        if (state.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)) {
+            if (onRetry != null) RowError("${kind.displayName} didn't load", state.message ?: "Other rows are fine.", onRetry, if (verified) "Retry" else "Reconnect")
+            else Text(state.message ?: "Titles could not load", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
         }
         if (state.status == ContentStatus.LOADING && titles.isEmpty()) {
             // Reserve normal poster space so one loading row cannot expose every later row.
@@ -314,7 +311,7 @@ private fun CollectionSection(state: PlatformCollectionsState, shelfSourceIds: S
     val collections = state.collections.filterNot { it.id in platformIds || it.id in shelfSourceIds }.distinctBy { it.id }
     if (collections.isEmpty()) return
     Column(Modifier.testTag("home-collections"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeading("Collections")
+        RowHeader("Collections")
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { listItems(collections, key = { it.id }) { collection ->
             OutlinedButton(onClick = { onSelected?.invoke(collection) }, enabled = onSelected != null, modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp), shape = RoundedCornerShape(14.dp)) { Text(collection.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         } }
@@ -341,7 +338,7 @@ private fun PlatformSection(state: PlatformCollectionsState, onRetry: (() -> Uni
         return
     }
     Column(Modifier.testTag("home-platform-anchor"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeading("Streaming platforms")
+        RowHeader("Streaming platforms")
         LazyRow(modifier = Modifier.testTag("home-platforms"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             listItems(platforms, key = { it.brand.name }) { platform -> PlatformButton(platform, onSelected) }
         }
@@ -366,14 +363,14 @@ private fun PlatformPreviewSection(
     val titles = if (matchesSource) state.titles.distinctBy { it.id } else emptyList()
     val status = if (matchesSource) state.status else ContentStatus.LOADING
     Column(Modifier.testTag("home-platform-anchor"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeading("Streaming platforms")
+        RowHeader("Streaming platforms")
         LazyRow(Modifier.testTag("home-platforms"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listItems(platforms, key = { it.brand.name }) { option -> FilterChip(selected = option.brand == platform.brand,
+            listItems(platforms, key = { it.brand.name }) { option -> FilterChip(colors = v4ChipColors(), shape = CircleShape, selected = option.brand == platform.brand,
                 onClick = { selectedBrand = option.brand.name; selectedSourceId = null }, label = { Text(option.brand.displayName) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("platform-${option.brand.name}")) }
         }
         if (platform.targets.size > 1) LazyRow(Modifier.testTag("platform-sources"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listItems(platform.targets, key = { it.id }) { target -> FilterChip(selected = target.id == source.id,
+            listItems(platform.targets, key = { it.id }) { target -> FilterChip(colors = v4ChipColors(), shape = CircleShape, selected = target.id == source.id,
                 onClick = { selectedSourceId = target.id }, label = { Text(target.name) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("platform-source-${target.id}")) }
         }
@@ -434,16 +431,16 @@ private fun ResumeCard(title: MediaTitle, canUseLibrary: Boolean, preparing: Boo
         onClickLabel = "Resume ${title.title}", onClick = onPlay).semantics(mergeDescendants = true) {
         contentDescription = "Resume ${title.title}"
         if (preparing) stateDescription = "Preparing playback"
-    }, 15.dp) {
+    }, 16.dp) {
         Column {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))) {
                 TitleArtwork(title, Modifier.fillMaxSize(), backdrop = true)
-                Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = .62f)), contentAlignment = Alignment.Center) {
+                Box(Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = .45f)).border(.75.dp, Color.White.copy(alpha = .3f), CircleShape), contentAlignment = Alignment.Center) {
                     if (preparing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
                     else Icon(Icons.Outlined.PlayArrow, null, Modifier.size(27.dp), tint = Color.White)
                 }
             }
-            if (title.runtimeMs > 0) LinearProgressIndicator(progress = { (title.resumePositionMs.toFloat() / title.runtimeMs).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(3.dp), color = MojaLossColors.Forest, trackColor = MojaLossColors.Sage)
+            if (title.runtimeMs > 0) LinearProgressIndicator(progress = { (title.resumePositionMs.toFloat() / title.runtimeMs).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(3.dp), color = V4.Mint, trackColor = MojaLossColors.Ink.copy(alpha = .12f))
             Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -451,7 +448,7 @@ private fun ResumeCard(title: MediaTitle, canUseLibrary: Boolean, preparing: Boo
                     Text("Resume at ${positionLabel(title.resumePositionMs)}" + if (title.localProgress != null) " · on this device" else "", style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk)
                 }
                 IconButton(onClick = onTitle, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.Info, "Details for ${title.title}", tint = MojaLossColors.Forest)
+                    Icon(Icons.Outlined.Info, "Details for ${title.title}", tint = MojaLossColors.Ink)
                 }
             }
         }
@@ -558,7 +555,7 @@ fun BrowseScreen(
                 if (genres.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listItems(genres.filter(::isSupportedFilterGenre).distinct(), key = { it }) { genre ->
                         val selected = genre in draftGenres
-                        FilterChip(selected = selected, onClick = {
+                        FilterChip(colors = v4ChipColors(), shape = CircleShape, selected = selected, onClick = {
                             if (selected) draftGenres.remove(genre) else draftGenres.add(genre)
                         }, enabled = selected || supportedGenreSelection(draftGenres + genre), label = { Text(genre) },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("genre-option-$genre"))
@@ -858,14 +855,14 @@ private fun BrandHeader() {
 @Composable
 private fun PageHeader(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(MojaLossColors.Forest), colors = IconButtonDefaults.iconButtonColors(contentColor = MojaLossColors.OnForest)) { Icon(Icons.Outlined.ArrowBack, "Back") }
-        Spacer(Modifier.width(14.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        IconButton(onClick = onBack, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.ArrowBack, "Back", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
+        Spacer(Modifier.width(12.dp))
+        V4Title(title, Modifier.weight(1f))
     }
 }
 
 @Composable
-internal fun SectionHeading(text: String) { Text(text, style = MaterialTheme.typography.titleMedium, color = MojaLossColors.Ink, modifier = Modifier.semantics { heading() }) }
+internal fun SectionHeading(text: String) { V4SectionLabel(text) }
 
 @Composable
 private fun MenuSelector(label: String, options: List<String>, modifier: Modifier = Modifier, settingTitle: String? = null, onSelected: (String) -> Unit) {
@@ -951,7 +948,7 @@ private fun CatalogNotice(snapshot: CatalogSnapshot) {
 private fun CompactCatalogHeader(title: String, subtitle: String? = null, onClose: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            V4Title(title)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing?.invoke()
@@ -961,28 +958,26 @@ private fun CompactCatalogHeader(title: String, subtitle: String? = null, onClos
 
 @Composable
 private fun CatalogCloseAction(onClose: () -> Unit) {
-    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Close, "Back to Home", Modifier.size(22.dp), tint = MojaLossColors.Forest) }
+    IconButton(onClick = onClose, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.ArrowBack, "Back to Home", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
 }
 
 @Composable
 private fun CompactAccountAction() {
     LocalAccountAction.current?.let { action ->
-        IconButton(onClick = action, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.AccountCircle, "Account", Modifier.size(23.dp), tint = MojaLossColors.Forest) }
+        IconButton(onClick = action, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.AccountCircle, "Account", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
     }
 }
 
 @Composable
 private fun CompactKinds(selected: String, onSelected: (String) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listItems(listOf("All", "Movies", "Series")) { label ->
-            Column(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
-                .selectable(selected = selected == label, role = Role.Tab, onClick = { onSelected(label) })
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected == label) MojaLossColors.Forest else MojaLossColors.SecondaryInk)
-                Spacer(Modifier.height(5.dp))
-                Box(Modifier.height(2.dp).width(16.dp).clip(RoundedCornerShape(1.dp))
-                    .background(if (selected == label) MojaLossColors.Forest else Color.Transparent))
+            val on = selected == label
+            Box(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+                .selectable(selected = on, role = Role.Tab, onClick = { onSelected(label) }), contentAlignment = Alignment.Center) {
+                Text(label, Modifier.clip(CircleShape).background(if (on) MojaLossColors.Sage else Color.Transparent)
+                    .border(.75.dp, if (on) Color.Transparent else MojaLossColors.GlassRim, CircleShape).padding(horizontal = 16.dp, vertical = 9.dp),
+                    style = MaterialTheme.typography.labelLarge, color = if (on) MojaLossColors.SelectedInk else MojaLossColors.Ink, maxLines = 1)
             }
         }
     }
@@ -994,7 +989,7 @@ private fun EmptyLibraryPanel() { CompactEmpty("Your library is empty", "No movi
 @Composable
 internal fun CompactEmpty(title: String, detail: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MojaLossColors.Ink)
         Text(detail, style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
     }
 }
@@ -1020,7 +1015,7 @@ private fun Modifier.catalogPageActions(snapshot: CatalogSnapshot): Modifier {
 
 @Composable
 internal fun SkeletonCard(modifier: Modifier = Modifier, ratio: Float = 3f / 4f) {
-    Box(modifier.aspectRatio(ratio).clip(RoundedCornerShape(15.dp)).background(MojaLossColors.NavigationGlass.copy(alpha = .7f)).semantics { hideFromAccessibility() })
+    Box(modifier.aspectRatio(ratio).clip(RoundedCornerShape(16.dp)).background(MojaLossColors.Ink.copy(alpha = .08f)).semantics { hideFromAccessibility() })
 }
 
 @Composable
@@ -1127,7 +1122,7 @@ internal fun PosterCard(title: MediaTitle, onClick: () -> Unit, modifier: Modifi
     val interactions = remember { MutableInteractionSource() }
     val motion = LocalMotionPolicy.current
     val metadata = listOfNotNull(title.year?.takeIf { it in 1888..2100 }?.toString(), title.genre.takeIf(String::isNotBlank)).joinToString(" · ")
-    Box(modifier.fillMaxWidth().aspectRatio(3f / 4f).motionPressFeedback(interactions, motion).clip(RoundedCornerShape(15.dp))
+    Box(modifier.fillMaxWidth().aspectRatio(3f / 4f).motionPressFeedback(interactions, motion).clip(RoundedCornerShape(16.dp))
         .clickable(interactionSource = interactions, indication = ripple(), onClickLabel = "Open ${title.title}", onClick = onClick)
         .semantics { contentDescription = listOfNotNull(title.title, metadata, badge?.spoken).filter(String::isNotBlank).joinToString(" · ") }) {
         TitleArtwork(title, Modifier.fillMaxSize().testTag("poster-artwork-${title.id}"))

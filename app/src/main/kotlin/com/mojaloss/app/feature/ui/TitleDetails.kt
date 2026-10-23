@@ -149,7 +149,7 @@ fun TitleScreen(
         }
     }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "back") { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ArrowBack, "Back", tint = MojaLossColors.Forest) }
+            IconButton(onClick = onBack, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.ArrowBack, "Back", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
             Text(if (title.kind == MediaKind.SERIES) "Series" else "Title details", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
         } }
         item(key = "artwork") {

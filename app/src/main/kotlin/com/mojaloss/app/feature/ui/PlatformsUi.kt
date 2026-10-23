@@ -66,6 +66,9 @@ import androidx.compose.material3.InputChip
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.mojaloss.core.ui.v4Round
+import com.mojaloss.core.ui.v4ChipColors
+import com.mojaloss.core.ui.V4Title
 import com.mojaloss.core.ui.GlassSurface
 import com.mojaloss.core.ui.MojaLossColors
 import com.mojaloss.core.ui.motion.LocalMotionPolicy
@@ -145,19 +148,19 @@ fun PlatformTitlesScreen(
     val hasMore = when (filter.kind) { MediaKind.MOVIE -> state.moviesNext != null; MediaKind.SERIES -> state.seriesNext != null; else -> state.moviesNext != null || state.seriesNext != null }
     Column(Modifier.fillMaxSize().testTag("platform-titles-screen")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            IconButton(onClick = onBack, modifier = Modifier.v4Round()) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
             Text(name, style = MaterialTheme.typography.titleLarge, color = MojaLossColors.Ink, modifier = Modifier.weight(1f).semantics { heading() })
-            IconButton(onClick = { sheet = true }, modifier = Modifier.size(48.dp).testTag("platform-filters")) {
+            IconButton(onClick = { sheet = true }, modifier = Modifier.v4Round().testTag("platform-filters")) {
                 Icon(Icons.AutoMirrored.Filled.List, if (filter.isDefault) "Filters" else "Filters (active)",
                     tint = if (filter.isDefault) MojaLossColors.Ink else MojaLossColors.Forest)
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(null to "All", MediaKind.MOVIE to "Movies", MediaKind.SERIES to "Series").forEach { (kind, label) ->
-                FilterChip(selected = filter.kind == kind, onClick = { onFilter(filter.copy(kind = kind)) }, label = { Text(label) },
+                FilterChip(colors = v4ChipColors(), shape = androidx.compose.foundation.shape.CircleShape, selected = filter.kind == kind, onClick = { onFilter(filter.copy(kind = kind)) }, label = { Text(label) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("platform-kind-${kind?.name ?: "ALL"}"))
             }
-            AssistChip(onClick = { sheet = true }, label = { Text(filter.sort.label) }, modifier = Modifier.heightIn(min = 48.dp))
+            AssistChip(shape = androidx.compose.foundation.shape.CircleShape, onClick = { sheet = true }, label = { Text(filter.sort.label) }, modifier = Modifier.heightIn(min = 48.dp))
             filter.genre?.let { g -> InputChip(selected = true, onClick = { onFilter(filter.copy(genre = null)) }, label = { Text(g) },
                 trailingIcon = { Icon(Icons.Filled.Close, "Clear genre", Modifier.size(16.dp)) }, modifier = Modifier.heightIn(min = 48.dp)) }
             if (filter.yearFrom != null || filter.yearTo != null) InputChip(selected = true, onClick = { onFilter(filter.copy(yearFrom = null, yearTo = null)) },
@@ -195,25 +198,25 @@ fun PlatformTitlesScreen(
 private fun PlatformFilterSheet(filter: PlatformFilter, genres: List<String>, ratings: Boolean, onFilter: (PlatformFilter) -> Unit) {
     val years = (java.time.Year.now().value downTo 1950).toList()
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Sort by", style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink)
+        com.mojaloss.core.ui.V4SectionLabel("Sort by")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlatformSort.entries.filter { it != PlatformSort.RATING || ratings }.forEach { sort ->
-                FilterChip(selected = filter.sort == sort, onClick = { onFilter(filter.copy(sort = sort)) }, label = { Text(sort.label) }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(colors = v4ChipColors(), shape = androidx.compose.foundation.shape.CircleShape, selected = filter.sort == sort, onClick = { onFilter(filter.copy(sort = sort)) }, label = { Text(sort.label) }, modifier = Modifier.heightIn(min = 48.dp))
             }
         }
         if (genres.isNotEmpty()) {
-            Text("Genre", style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink)
+            com.mojaloss.core.ui.V4SectionLabel("Genre")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = filter.genre == null, onClick = { onFilter(filter.copy(genre = null)) }, label = { Text("Any") }, modifier = Modifier.heightIn(min = 48.dp))
-                genres.forEach { g -> FilterChip(selected = filter.genre == g, onClick = { onFilter(filter.copy(genre = g)) }, label = { Text(g) }, modifier = Modifier.heightIn(min = 48.dp)) }
+                FilterChip(colors = v4ChipColors(), shape = androidx.compose.foundation.shape.CircleShape, selected = filter.genre == null, onClick = { onFilter(filter.copy(genre = null)) }, label = { Text("Any") }, modifier = Modifier.heightIn(min = 48.dp))
+                genres.forEach { g -> FilterChip(colors = v4ChipColors(), shape = androidx.compose.foundation.shape.CircleShape, selected = filter.genre == g, onClick = { onFilter(filter.copy(genre = g)) }, label = { Text(g) }, modifier = Modifier.heightIn(min = 48.dp)) }
             }
         }
-        Text("Release years", style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink)
+        com.mojaloss.core.ui.V4SectionLabel("Release years")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val now = years.first()
             listOf("Any" to (null to null), "This year" to (now to now), "Last 3 years" to (now - 2 to now), "2020s" to (2020 to 2029),
                 "2010s" to (2010 to 2019), "2000s" to (2000 to 2009), "Before 2000" to (null to 1999)).forEach { (label, range) ->
-                FilterChip(selected = filter.yearFrom == range.first && filter.yearTo == range.second,
+                FilterChip(colors = v4ChipColors(), shape = androidx.compose.foundation.shape.CircleShape, selected = filter.yearFrom == range.first && filter.yearTo == range.second,
                     onClick = { onFilter(filter.copy(yearFrom = range.first, yearTo = range.second)) }, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
             }
         }
