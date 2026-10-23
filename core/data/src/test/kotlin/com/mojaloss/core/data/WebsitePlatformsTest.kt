@@ -28,6 +28,13 @@ class WebsitePlatformsTest {
         assertEquals(2153, dir.platforms.first().count)
     }
 
+    @Test fun platformsWithZeroLibraryMatchesAreHidden() {
+        val dir = WebsitePlatforms.directory(WebsitePlatforms.parseCategories(categories))!!
+        val shown = WebsitePlatforms.visiblePlatforms(dir.platforms, mapOf(21523L to 1, 21525L to 0, 21527L to 3))
+        assertEquals(listOf("Netflix", "Disney+"), shown.map { it.name })
+        assertTrue(WebsitePlatforms.visiblePlatforms(dir.platforms, emptyMap()).isEmpty())
+    }
+
     @Test fun emptyOrUnrecognizedDirectoryShowsNoRow() {
         assertTrue(WebsitePlatforms.directory(WebsitePlatforms.parseCategories(
             """[{"id":1470,"count":1,"name":"TV Shows","slug":"tv-shows","parent":0}]"""))!!.platforms.isEmpty())

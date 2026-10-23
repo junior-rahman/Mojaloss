@@ -36,6 +36,10 @@ internal object WebsitePlatforms {
         "zee5", "sonyliv", "altbalaji", "mxplayer", "voot", "hoichoi", "cruncyroll", "crunchyroll", "showtime",
     )
 
+    /** Only platforms with at least one title that matched the signed-in library are shown. */
+    fun visiblePlatforms(platforms: List<StreamingPlatform>, matched: Map<Long, Int>): List<StreamingPlatform> =
+        platforms.filter { (matched[it.id] ?: 0) > 0 }
+
     fun categoriesUrl() = API + "categories?per_page=100&_fields=id,count,name,slug,parent"
 
     fun postsUrl(platformId: Long, tvShowsId: Long, kind: MediaKind, page: Int): String {

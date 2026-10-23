@@ -611,8 +611,41 @@ class JellyfinMediaRepository(
 
     override suspend fun streamingPlatforms(force: Boolean): OperationResult<List<StreamingPlatform>> =
         request("Could not load platforms.", diagnosticStage = "home_platform_sources") { connected ->
-            websitePlatformDirectory(connected, force)?.platforms.orEmpty()
+            val directory = websitePlatformDirectory(connected, force) ?: return@request emptyList()
+            websitePlatformAvailability(connected, directory, force)
         }
+
+    private data class TimedAvailability(val scope: SessionScope, val at: Long, val matched: Map<Long, Int>)
+    @Volatile private var platformAvailabilityCache: TimedAvailability? = null
+
+    /**
+     * A website category is only a candidate: probe its newest movie page, then series page,
+     * and keep it only when at least one post matches a playable item in this library.
+     */
+    private suspend fun websitePlatformAvailability(connected: ActiveSession, directory: WebsitePlatformDirectory, force: Boolean): List<StreamingPlatform> {
+        val now = System.currentTimeMillis()
+        val cached = platformAvailabilityCache?.takeIf { !force && it.scope == connected.scope && now - it.at in 0 until CATALOG_FRESHNESS_MILLIS }
+        val matched = cached?.matched ?: coroutineScope {
+            val permits = Semaphore(4)
+            directory.platforms.map { platform -> async {
+                platform.id to permits.withPermit {
+                    var found = 0
+                    for (kind in listOf(MediaKind.MOVIE, MediaKind.SERIES)) {
+                        val posts = runCatching { boundedRead(connected) { WebsitePlatforms.fetchPosts(platform.id, directory.tvShowsId, kind, 1) } }
+                            .getOrNull()?.posts.orEmpty()
+                        for (post in posts) {
+                            val match = runCatching { matchLibraryTitle(connected, post.name, post.year, kind) }.getOrNull()
+                            // Movies must be playable; a series counts when it exists (its episodes are the playable items).
+                            if (match != null && (kind == MediaKind.SERIES || match.isPlayable)) { found = 1; break }
+                        }
+                        if (found > 0) break
+                    }
+                    found
+                }
+            } }.awaitAll().toMap()
+        }.also { platformAvailabilityCache = TimedAvailability(connected.scope, now, it) }
+        return WebsitePlatforms.visiblePlatforms(directory.platforms, matched)
+    }
 
     private suspend fun websitePlatformDirectory(connected: ActiveSession, force: Boolean): WebsitePlatformDirectory? =
         websitePlatformMutex.withLock {
