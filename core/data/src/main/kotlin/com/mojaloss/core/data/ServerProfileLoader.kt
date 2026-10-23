@@ -28,7 +28,7 @@ internal fun mapServerProfile(user: UserDto, api: ApiClient, scope: SessionScope
         accountId = user.id.toString(),
         displayName = user.name?.trim()?.takeIf { it.isNotEmpty() } ?: "Your profile",
         imageUrl = imageUrl,
-        artworkHeaders = if (imageUrl == null) emptyMap() else mapOf("X-Emby-Token" to requireNotNull(api.accessToken)),
+        artworkHeaders = if (imageUrl == null) emptyMap() else SessionHeaders.artwork(requireNotNull(api.accessToken)),
         lastLoginAtEpochMs = user.lastLoginDate.profileTimestamp(),
         lastActiveAtEpochMs = user.lastActivityDate.profileTimestamp(),
         isAdministrator = user.policy?.isAdministrator

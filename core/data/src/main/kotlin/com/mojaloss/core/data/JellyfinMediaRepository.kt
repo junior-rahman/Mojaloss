@@ -1600,7 +1600,7 @@ class JellyfinMediaRepository(
             if (base != owner.serverUrl || saved.accountId != owner.accountId || saved.token.isBlank() ||
                 runCatching { UUID.fromString(saved.accountId).toString() }.getOrNull() != owner.accountId)
                 return@synchronized null
-            DownloadAuthorization(owner, mapOf("X-Emby-Token" to saved.token))
+            DownloadAuthorization(owner, SessionHeaders.download(saved.token) ?: return@synchronized null)
         }
     }
 

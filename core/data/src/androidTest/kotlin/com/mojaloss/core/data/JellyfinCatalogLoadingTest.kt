@@ -45,7 +45,7 @@ class JellyfinCatalogLoadingTest {
                 assertEquals(120_000L, first.confirmedResumeMs)
                 assertTrue(first.posterUrl!!.contains("/jelly/Items/"))
                 assertTrue(first.backdropUrl!!.contains("/jelly/Items/"))
-                assertEquals("local-fixture-token", first.artworkHeaders["X-Emby-Token"])
+                assertEquals("MediaBrowser Token=\"local-fixture-token\"", first.artworkHeaders["Authorization"])
             } finally { release.countDown() }
             withTimeout(15_000) { loading.await() }
             assertEquals(ContentStatus.READY, fixture.repository.catalog.value.status)

@@ -330,7 +330,7 @@ class HomeShelfDataTest {
             val reopened = fixture.reopen(); reopened.initialize()
             val saved = success(reopened.homeShelf(HomeShelfKind.HINDI_MOVIES))
             assertEquals(first.items.map { it.id }, saved.items.map { it.id })
-            assertTrue(saved.items.all { it.artworkHeaders["X-Emby-Token"] == "local-fixture-token" })
+            assertTrue(saved.items.all { it.artworkHeaders["Authorization"] == "MediaBrowser Token=\"local-fixture-token\"" })
             assertEquals(1, fixture.metadataRequests().size); assertEquals(1, fixture.contentRequests().size)
             reopened.showCatalog(query)
             assertEquals(first.items.map { it.id }, reopened.catalog.value.titles.map { it.id })

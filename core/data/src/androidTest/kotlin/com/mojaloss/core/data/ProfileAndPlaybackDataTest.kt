@@ -37,7 +37,7 @@ class ProfileAndPlaybackDataTest {
             assertNull(profile.lastActiveAtEpochMs)
             assertNull(profile.isAdministrator)
             assertTrue(profile.imageUrl!!.startsWith(INPUT))
-            assertEquals(mapOf("X-Emby-Token" to "fixture-token"), profile.artworkHeaders)
+            assertEquals(mapOf("Authorization" to "MediaBrowser Token=\"fixture-token\""), profile.artworkHeaders)
             val reads = f.userReads()
             f.user = user("Changed fixture name")
             assertEquals(profile, success(f.repository.serverProfile()))
