@@ -33,14 +33,14 @@ import com.mojaloss.core.ui.MojaLossColors
 
 /* All app screens in Home v4 style. Test-only, SAMPLE DATA. */
 
-private val Ink2 = Color(0xFF14301F)
-private val allTitles = sampleToday + sample4k + sampleContinue
+internal val Ink2 = Color(0xFF14301F)
+internal val allTitles = sampleToday + sample4k + sampleContinue
 
-@Composable private fun Screen(title: String?, back: Boolean = true, search: Boolean = false, trailing: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) = Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = if (search) 110.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+@Composable internal fun Screen(title: String?, back: Boolean = true, search: Boolean = false, trailing: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) = Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (V5) 20.dp else 18.dp).padding(top = if (V5) 28.dp else 0.dp, bottom = if (search) 110.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(if (V5) 24.dp else 18.dp)) {
         if (title != null) Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (back) RoundIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
-            Text(title, Modifier.weight(1f).padding(start = if (back) 12.dp else 0.dp), style = T3.title.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold), color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.weight(1f).padding(start = if (back) 12.dp else 0.dp), style = if (V5) T3.display.copy(fontSize = 30.sp, letterSpacing = (-0.8).sp) else T3.title.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold), color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             trailing()
         }
         content()
@@ -50,24 +50,24 @@ private val allTitles = sampleToday + sample4k + sampleContinue
         SearchPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
     }
 }
-@Composable private fun RoundIcon(i: ImageVector, d: String, onArt: Boolean = false) = Box(Modifier.size(44.dp).clip(CircleShape)
-    .background(if (onArt) Color.Black.copy(alpha = .4f) else MojaLossColors.ControlGlass.copy(alpha = .6f)).border(.75.dp, MojaLossColors.GlassRim.copy(alpha = .5f), CircleShape), contentAlignment = Alignment.Center) {
+@Composable internal fun RoundIcon(i: ImageVector, d: String, onArt: Boolean = false) = Box(Modifier.size(44.dp).clip(CircleShape)
+    .background(if (onArt) Color.Black.copy(alpha = if (V5) .28f else .4f) else if (V5) MojaLossColors.Ink.copy(alpha = .07f) else MojaLossColors.ControlGlass.copy(alpha = .6f)).then(if (V5) Modifier else Modifier.border(.75.dp, MojaLossColors.GlassRim.copy(alpha = .5f), CircleShape)), contentAlignment = Alignment.Center) {
     Icon(i, d, Modifier.size(20.dp), tint = if (onArt) Color.White else MojaLossColors.Ink) }
-@Composable private fun Chip(text: String, sel: Boolean = false, icon: ImageVector? = null) = Row(Modifier.heightIn(min = 40.dp).clip(CircleShape)
-    .background(if (sel) MojaLossColors.Sage else Color.Transparent).border(.75.dp, MojaLossColors.GlassRim, CircleShape).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable internal fun Chip(text: String, sel: Boolean = false, icon: ImageVector? = null) = Row(Modifier.heightIn(min = 40.dp).clip(CircleShape)
+    .background(if (sel) MojaLossColors.Sage else if (V5) MojaLossColors.Ink.copy(alpha = .06f) else Color.Transparent).then(if (V5) Modifier else Modifier.border(.75.dp, MojaLossColors.GlassRim, CircleShape)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
     icon?.let { Icon(it, null, Modifier.size(16.dp), tint = if (sel) MojaLossColors.SelectedInk else MojaLossColors.Ink); Spacer(Modifier.width(6.dp)) }
     Text(text, style = T3.meta, color = if (sel) MojaLossColors.SelectedInk else MojaLossColors.Ink) }
-@Composable private fun Chips(vararg items: Pair<String, Boolean>) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { Chip(it.first, it.second) } }
-@Composable private fun PosterGrid(items: List<SampleTitle>, cols: Int = 3) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+@Composable internal fun Chips(vararg items: Pair<String, Boolean>) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { Chip(it.first, it.second) } }
+@Composable internal fun PosterGrid(items: List<SampleTitle>, cols: Int = 3) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     items.chunked(cols).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { row.forEach { Artwork(it, 113.dp, 2f / 3f) } } } }
-@Composable private fun Primary(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier) = Row(modifier.heightIn(min = 52.dp).clip(CircleShape).background(Mint3).padding(horizontal = 20.dp, vertical = 14.dp),
+@Composable internal fun Primary(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier) = Row(modifier.heightIn(min = 52.dp).clip(CircleShape).background(Mint3).then(if (V5) Modifier.background(Brush.verticalGradient(listOf(Color.White.copy(alpha = .45f), Color.Transparent, Color.Black.copy(alpha = .06f)))) else Modifier).padding(horizontal = 20.dp, vertical = 14.dp),
     horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { icon?.let { Icon(it, null, tint = Ink2) }; Text((if (icon != null) " " else "") + text, style = T3.card, color = Ink2) }
-private val Mint3 = Color(0xFFD5E8D4)
-@Composable private fun ListRow(t: SampleTitle, line1: String, line2: String, trailing: ImageVector? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
+internal val Mint3 = Color(0xFFD5E8D4)
+@Composable internal fun ListRow(t: SampleTitle, line1: String, line2: String, trailing: ImageVector? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
     Artwork(t, 64.dp, 2f / 3f, label = false)
     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { Text(line1, style = T3.card, color = MojaLossColors.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(line2, style = T3.meta, color = MojaLossColors.SecondaryInk, maxLines = 2) }
     trailing?.let { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(it, null, tint = MojaLossColors.Ink) } } }
-@Composable private fun Sec(t: String) = Text(t.uppercase(), style = T3.badge, color = MojaLossColors.SecondaryInk)
+@Composable internal fun Sec(t: String) = Text(t.uppercase(), style = T3.badge, color = MojaLossColors.SecondaryInk)
 
 /* 01 Sign-in / Quick Connect */
 @Composable fun V4SignIn() = Screen(null) {
@@ -122,7 +122,7 @@ private val Mint3 = Color(0xFFD5E8D4)
 }
 
 /* Platform */
-@Composable private fun LogoTile(slug: String, size: Dp) { val l = platformLogo(slug)!!
+@Composable internal fun LogoTile(slug: String, size: Dp) { val l = platformLogo(slug)!!
     Box(Modifier.size(size).clip(RoundedCornerShape(size / 3.2f)).background(Color(l.brand)), contentAlignment = Alignment.Center) { Image(painterResource(l.drawable), null, Modifier.size(size / 2), colorFilter = ColorFilter.tint(Color.White)) } }
 @Composable fun V4Platform() = Screen(null, search = true) {
     Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {

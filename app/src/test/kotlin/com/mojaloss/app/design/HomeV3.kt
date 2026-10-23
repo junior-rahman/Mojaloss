@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -47,25 +48,29 @@ internal val R20 = RoundedCornerShape(20.dp)
 internal val R28 = RoundedCornerShape(28.dp)
 internal val Mint = Color(0xFFD5E8D4)
 
+/** v5 style switch, set by v5 preview tests. */
+internal var V5 = false
+
 @Composable internal fun Pill(text: String, strong: Boolean) = Text(text,
-    Modifier.clip(RoundedCornerShape(6.dp)).background(if (strong) Mint else Color.Black.copy(alpha = .55f))
-        .then(if (strong) Modifier else Modifier.border(.75.dp, Color.White.copy(alpha = .45f), RoundedCornerShape(6.dp)))
+    Modifier.clip(RoundedCornerShape(if (V5) 20.dp else 6.dp)).background(if (strong) Mint else Color.Black.copy(alpha = .55f))
+        .then(if (strong || V5) Modifier else Modifier.border(.75.dp, Color.White.copy(alpha = .45f), RoundedCornerShape(6.dp)))
         .padding(horizontal = 6.dp, vertical = 2.dp), style = T3.badge, color = if (strong) Color(0xFF14301F) else Color.White)
 @Composable fun NewEp(ep: String) = Pill("NEW · $ep", true)
 @Composable fun FourK() = Pill("4K", false)
 
 @Composable internal fun Artwork(t: SampleTitle, w: Dp, ratio: Float, label: Boolean = true, rank: Int? = null, progress: Float? = null) =
-    Box(Modifier.size(w, w / ratio).clip(R16)
+    Box(Modifier.size(w, w / ratio).then(if (V5) Modifier.shadow(10.dp, RoundedCornerShape(20.dp), ambientColor = Color(t.hue), spotColor = Color(t.hue)) else Modifier).clip(if (V5) RoundedCornerShape(20.dp) else R16)
         .background(Brush.linearGradient(listOf(Color(t.hue).copy(alpha = 1f), Color(t.hue).copy(red = .2f).copy(alpha = .9f), Color(0xFF0B110E))))) {
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(alpha = .72f))))
-        Box(Modifier.matchParentSize().border(.75.dp, Color.White.copy(alpha = .10f), R16))
-        Column(Modifier.align(Alignment.TopStart).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            t.episode?.takeIf { t.newEp }?.let { NewEp(it) }; if (t.fourK) FourK()
+        if (!V5) Box(Modifier.matchParentSize().border(.75.dp, Color.White.copy(alpha = .10f), R16))
+        Column(Modifier.align(Alignment.TopStart).padding(if (V5) 10.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val ep = t.episode?.takeIf { t.newEp }
+            if (V5) { if (ep != null) NewEp(ep) else if (t.fourK) FourK() } else { ep?.let { NewEp(it) }; if (t.fourK) FourK() }
         }
         rank?.let { Text("$it", Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 2.dp), style = TextStyle(fontSize = 52.sp, fontWeight = FontWeight.Black), color = Color.White.copy(alpha = .22f)) }
         if (label) Column(Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = if (progress != null) 14.dp else 10.dp)) {
             Text(t.name, style = T3.card, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (t.sub.isNotEmpty()) Text(if (t.episode != null && !t.newEp) "${t.episode} · ${t.sub}" else t.sub, style = T3.meta, color = Color.White.copy(alpha = .72f), maxLines = 1)
+            if (t.sub.isNotEmpty() && (!V5 || progress != null)) Text(if (t.episode != null && !t.newEp) "${t.episode} · ${t.sub}" else t.sub, style = T3.meta, color = Color.White.copy(alpha = .72f), maxLines = 1)
         }
         progress?.let { p -> Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 7.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = .22f))) {
             Box(Modifier.fillMaxWidth(p).fillMaxHeight().background(Mint)) } }
@@ -77,7 +82,9 @@ internal val Mint = Color(0xFFD5E8D4)
 }
 @Composable internal fun Strip(gap: Dp = 10.dp, content: @Composable RowScope.() -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(gap), content = content)
 
-@Composable internal fun Glass(modifier: Modifier = Modifier, shape: RoundedCornerShape = R20, content: @Composable BoxScope.() -> Unit) = Box(modifier.clip(shape)
+@Composable internal fun Glass(modifier: Modifier = Modifier, shape: RoundedCornerShape = R20, content: @Composable BoxScope.() -> Unit) = Box(if (V5) modifier.shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = .4f), spotColor = Color.Black.copy(alpha = .4f)).clip(RoundedCornerShape(24.dp))
+        .background(Brush.verticalGradient(listOf(MojaLossColors.SurfaceHigh.copy(alpha = .78f), MojaLossColors.SurfaceLow.copy(alpha = .72f))))
+    else modifier.clip(shape)
     .background(Brush.verticalGradient(listOf(MojaLossColors.GlassTop.copy(alpha = .70f), MojaLossColors.GlassBottom.copy(alpha = .55f))))
     .border(.75.dp, MojaLossColors.GlassRim.copy(alpha = .6f), shape), content = content)
 
@@ -139,7 +146,12 @@ internal val logoSlugs = listOf("netflix", "prime", "hbo", "hulu", "apple", "par
         Text(count, style = T3.meta, color = Color.White.copy(alpha = .72f))
     }
 }
-@Composable internal fun SearchPill(modifier: Modifier) = Row(modifier.clip(CircleShape)
+@Composable internal fun SearchPill(modifier: Modifier) = if (V5) Row(modifier.shadow(24.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black).clip(CircleShape)
+    .background(MojaLossColors.SurfaceHigh.copy(alpha = .86f)).padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MojaLossColors.Ink)
+    Text("Search", Modifier.padding(start = 10.dp, end = 34.dp), style = T3.card.copy(fontWeight = FontWeight.Medium), color = MojaLossColors.SecondaryInk)
+    Box(Modifier.size(40.dp).clip(CircleShape).background(MojaLossColors.Ink.copy(alpha = .07f)), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Mic, "Voice search", Modifier.size(18.dp), tint = MojaLossColors.Ink) }
+} else Row(modifier.clip(CircleShape)
     .background(MojaLossColors.NavigationGlass.copy(alpha = .92f)).border(.75.dp, MojaLossColors.GlassRim, CircleShape).padding(horizontal = 22.dp, vertical = 14.dp),
     verticalAlignment = Alignment.CenterVertically) {
     Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = MojaLossColors.Ink); Text("  Search movies & shows", style = T3.card.copy(fontWeight = FontWeight.Medium), color = MojaLossColors.Ink)
@@ -224,9 +236,9 @@ internal val collHues = listOf(listOf(0xFF8A6A2A, 0xFF3A2A10), listOf(0xFF7A1E2A
 /* ---------------- Home v4: robustness pass (states, long titles, font scale, Browse entry) ---------------- */
 
 @Composable internal fun HeaderAll(title: String, action: String? = "All") = Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text(title, Modifier.weight(1f).semantics { heading() }, style = T3.title, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(title, Modifier.weight(1f).semantics { heading() }, style = if (V5) T3.title.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp) else T3.title, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     action?.let { Row(Modifier.clip(CircleShape).padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(it, style = T3.meta, color = MojaLossColors.Ink); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = MojaLossColors.Ink) } }
+        Text(it, style = T3.meta.copy(fontWeight = if (V5) FontWeight.Normal else FontWeight.Medium), color = MojaLossColors.Ink.copy(alpha = if (V5) .82f else 1f)); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = MojaLossColors.Ink.copy(alpha = if (V5) .82f else 1f)) } }
 }
 @Composable internal fun SeeAllTile(w: Dp, h: Dp) = Glass(Modifier.size(w, h), R16) {
     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
