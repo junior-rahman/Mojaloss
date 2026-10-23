@@ -26,6 +26,7 @@ import org.jellyfin.sdk.model.api.*
 import java.net.URI
 import java.time.LocalDateTime
 import java.util.UUID
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
@@ -145,16 +146,39 @@ class JellyfinMediaRepository(
         val requested = api.quickConnectApi.initiateQuickConnect().content
         // The provider returns no expiry field; impose a five-minute client waiting limit.
         publishAttempt(attempt) { mutableSession.value = SessionState.Waiting(requested.code, System.currentTimeMillis() + 300_000) }
-        withTimeout(300_000) {
+        val started = System.currentTimeMillis()
+        withTimeout(QuickConnectWait.EXPIRY_MS + 15_000) {
             var state = requested
             stage("quick_connect_wait")
-            while (!state.authenticated) {
-                delay(5_000)
+            while (true) {
+                when (QuickConnectWait.next(started, System.currentTimeMillis(), state.authenticated)) {
+                    QuickConnectWait.Step.Authenticate -> break
+                    QuickConnectWait.Step.Expired -> throw UserVisibleFailure("This code expired. Request a new code.")
+                    QuickConnectWait.Step.Poll -> Unit
+                }
+                delay(QuickConnectWait.INTERVAL_MS)
                 ensureAttempt(attempt)
                 state = api.quickConnectApi.getQuickConnectState(requested.secret).content
             }
             stage("quick_connect_authenticate")
             api.userApi.authenticateWithQuickConnect(QuickConnectDto(requested.secret)).content
+        }
+    }
+
+    override suspend fun approveQuickConnect(code: String): ApproveResult {
+        val normalized = JoinLink.normalizeCode(code) ?: return ApproveResult.Failed("Enter the 6-digit code shown on the other device.")
+        val result = request("Could not approve the device. Check the code and try again.", diagnosticStage = "quick_connect_authorize") { connected ->
+            withContext(Dispatchers.IO) {
+                withTimeout(20_000) {
+                    if (!connected.api.quickConnectApi.getQuickConnectEnabled().content) throw UserVisibleFailure("Quick Connect is turned off on this server.")
+                    // Only this signed-in user's own session approves; the server issues the new device its own token.
+                    connected.api.quickConnectApi.authorizeQuickConnect(normalized, UUID.fromString(connected.account.id)).content
+                }
+            }
+        }
+        return when (result) {
+            is OperationResult.Success -> if (result.value) ApproveResult.Approved else ApproveResult.Failed("That code was not found or has expired. Ask for a new code.")
+            is OperationResult.Failure -> ApproveResult.Failed(result.message)
         }
     }
 

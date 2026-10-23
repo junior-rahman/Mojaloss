@@ -23,8 +23,8 @@ android {
         applicationId = "com.mojaloss.android.rebuild"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.1.23"
+        versionCode = 25
+        versionName = "0.1.24"
         resValue("string", "app_name", "MojaLoss Rebuild")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -75,6 +75,8 @@ dependencies {
     implementation(libs.navigation.ui)
     implementation(libs.serialization.json)
     implementation(libs.coil.compose)
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation(libs.coil.network)
     implementation(libs.coroutines.android)
     debugImplementation(libs.compose.tooling)

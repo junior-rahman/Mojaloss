@@ -1329,6 +1329,8 @@ class AppViewModel(
         else activePlaybackId?.let { play(it, fromStart = true) }
     }
 
+    /** Approve another device's Quick Connect code; called only after the user confirms. */
+    suspend fun approveDevice(code: String): ApproveResult = if (currentScope() == null) ApproveResult.Failed("Sign in first.") else repository.approveQuickConnect(code)
     fun connectQuick(url: String) { viewModelScope.launch { repository.connectQuickConnect(url) } }
     fun connectPassword(url: String, user: String, password: String) {
         viewModelScope.launch { repository.connectPassword(url, user, password) }

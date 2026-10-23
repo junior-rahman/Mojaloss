@@ -79,7 +79,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        acceptJoin(intent)
         setContent { MojaLossTheme { MojaLossRoot(application as MojaLossApplication) } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); acceptJoin(intent) }
+
+    /** Only a well-formed public join link is accepted; it opens a confirmation, never an approval. */
+    private fun acceptJoin(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_VIEW) return
+        com.mojaloss.core.model.JoinLink.parse(intent.dataString)?.let { com.mojaloss.app.feature.ui.PendingJoin.link.value = it }
     }
 
     private fun pictureInPictureParams(): android.app.PictureInPictureParams {
@@ -239,6 +248,10 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                 key(displayScope?.serverUrl, displayScope?.accountId, displayScope?.generation, preview) {
                     val stack = rememberNavBackStack(ShellRoute)
                     var overlayName by rememberSaveable { mutableStateOf<String?>(null) }
+                    var approveOpen by rememberSaveable { mutableStateOf(false) }
+                    val pendingJoin by com.mojaloss.app.feature.ui.PendingJoin.link.collectAsStateWithLifecycle()
+                    if ((approveOpen || pendingJoin != null) && connected != null && !preview) com.mojaloss.app.feature.ui.ApproveDeviceSheet(
+                        connected.account.displayName, pendingJoin?.code, model::approveDevice) { approveOpen = false; com.mojaloss.app.feature.ui.PendingJoin.link.value = null }
                     var collectionId by rememberSaveable { mutableStateOf<String?>(null) }
                     var collectionName by rememberSaveable { mutableStateOf("") }
                     var query by rememberSaveable { mutableStateOf("") }
@@ -640,7 +653,8 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                     appVersion = BuildConfig.VERSION_NAME,
                                                     onCopyErrorReport = copyErrorReport,
                                                     profileState = if (preview) null else profile,
-                                                    onProfileRefresh = if (preview) null else ({ model.loadProfile(force = true) }))
+                                                    onProfileRefresh = if (preview) null else ({ model.loadProfile(force = true) }),
+                                                    onApproveDevice = if (preview || connected == null) null else ({ approveOpen = true }))
                                             }
                                         }
                                         entry<DownloadsRoute> {

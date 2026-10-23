@@ -8,6 +8,8 @@ interface MediaRepository {
     val favorites: StateFlow<Map<String, FavoriteState>>
     val preferences: StateFlow<AppPreferences>
     suspend fun connectQuickConnect(serverUrl: String)
+    /** Signed-in device approves another device's Quick Connect code for this same account. */
+    suspend fun approveQuickConnect(code: String): ApproveResult = ApproveResult.Failed("Approving devices is not available here.")
     suspend fun connectPassword(serverUrl: String, username: String, password: String)
     fun cancelConnection()
     suspend fun signOut()

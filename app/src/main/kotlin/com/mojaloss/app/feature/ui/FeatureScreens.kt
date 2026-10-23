@@ -724,6 +724,8 @@ fun ConnectScreen(session: SessionState, onQuickConnect: (String) -> Unit, onPas
                         is SessionState.Waiting -> {
                             V4SectionLabel("Quick Connect code")
                             QuickConnectCode(session.code)
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { JoinQr(JoinLink(session.code, server.trim().takeIf { it.startsWith("https://") })) }
+                            Text("Or scan this from a phone that's already signed in: Settings → Approve a device.", style = MaterialTheme.typography.bodySmall, color = MojaLossColors.SecondaryInk)
                             Text("On a device already signed in to your server, open Settings → Quick Connect and enter this code.", style = MaterialTheme.typography.bodyMedium)
                             codeRemainingSeconds?.let { remaining -> Text(if (remaining > 0) "Code expires in ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}" else "Code expired. Request a new code.", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
                         }
@@ -732,7 +734,7 @@ fun ConnectScreen(session: SessionState, onQuickConnect: (String) -> Unit, onPas
                         SessionState.SignedOut -> Unit
                     }
                     if (session !is SessionState.Connected) {
-                        ForestButton("Use Quick Connect", { finishEntry { onQuickConnect(server.trim()) } }, enabled = server.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.Link)
+                        ForestButton("Join with code", { finishEntry { onQuickConnect(server.trim()) } }, enabled = server.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.Link)
                         if (busy) TextButton(onClick = onCancel) { Text("Cancel connection") }
                         else {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = providerCredentials, role = Role.Checkbox, onValueChange = { providerCredentials = it })) {
@@ -766,7 +768,7 @@ fun ConnectScreen(session: SessionState, onQuickConnect: (String) -> Unit, onPas
 
 @Composable
 fun SettingsScreen(preferences: AppPreferences, accountName: String?, onPreferences: (AppPreferences) -> Unit, onSignOut: () -> Unit, onBack: () -> Unit, accountVerified: Boolean = true, onReconnect: (() -> Unit)? = null, onCheckUpdates: (() -> Unit)? = null, appVersion: String? = null, onCopyErrorReport: (() -> Unit)? = null,
-    profileState: ServerProfileState? = null, onProfileRefresh: (() -> Unit)? = null) {
+    profileState: ServerProfileState? = null, onProfileRefresh: (() -> Unit)? = null, onApproveDevice: (() -> Unit)? = null) {
     var showSignOut by remember { mutableStateOf(false) }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { PageHeader("Settings", onBack) }
@@ -819,9 +821,10 @@ fun SettingsScreen(preferences: AppPreferences, accountName: String?, onPreferen
                 }
             }
         }
-        if (accountName != null) item { SettingsGroup("Account") {
+        if (accountName != null) item { SettingsGroup("Account") { Column {
+            if (onApproveDevice != null) { SettingsRow(Icons.Outlined.QrCodeScanner, "Approve a device", "Let a family phone or TV join with its own sign-in", onApproveDevice, Modifier.testTag("settings-approve-device")); SettingsDivider() }
             SettingsRow(Icons.Outlined.Logout, "Sign out", "Removes this connection and its offline downloads", { showSignOut = true })
-        } }
+        } } }
         item { Text("Forest & Porcelain / Sage · preferences stay on this device.", style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk) }
     }
     if (showSignOut) AlertDialog(
