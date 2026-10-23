@@ -35,26 +35,26 @@ import com.mojaloss.core.ui.MojaLossColors
 
 /* Home v3: same order as shipped 0.1.21, no navigation bar; floating Search pill. Test-only, SAMPLE DATA. */
 
-private object T3 {
+internal object T3 {
     val display = TextStyle(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
     val title = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp)
     val card = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
     val meta = TextStyle(fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp)
     val badge = TextStyle(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
 }
-private val R16 = RoundedCornerShape(16.dp)
-private val R20 = RoundedCornerShape(20.dp)
-private val R28 = RoundedCornerShape(28.dp)
-private val Mint = Color(0xFFD5E8D4)
+internal val R16 = RoundedCornerShape(16.dp)
+internal val R20 = RoundedCornerShape(20.dp)
+internal val R28 = RoundedCornerShape(28.dp)
+internal val Mint = Color(0xFFD5E8D4)
 
-@Composable private fun Pill(text: String, strong: Boolean) = Text(text,
+@Composable internal fun Pill(text: String, strong: Boolean) = Text(text,
     Modifier.clip(RoundedCornerShape(6.dp)).background(if (strong) Mint else Color.Black.copy(alpha = .55f))
         .then(if (strong) Modifier else Modifier.border(.75.dp, Color.White.copy(alpha = .45f), RoundedCornerShape(6.dp)))
         .padding(horizontal = 6.dp, vertical = 2.dp), style = T3.badge, color = if (strong) Color(0xFF14301F) else Color.White)
 @Composable fun NewEp(ep: String) = Pill("NEW · $ep", true)
 @Composable fun FourK() = Pill("4K", false)
 
-@Composable private fun Artwork(t: SampleTitle, w: Dp, ratio: Float, label: Boolean = true, rank: Int? = null, progress: Float? = null) =
+@Composable internal fun Artwork(t: SampleTitle, w: Dp, ratio: Float, label: Boolean = true, rank: Int? = null, progress: Float? = null) =
     Box(Modifier.size(w, w / ratio).clip(R16)
         .background(Brush.linearGradient(listOf(Color(t.hue).copy(alpha = 1f), Color(t.hue).copy(red = .2f).copy(alpha = .9f), Color(0xFF0B110E))))) {
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(alpha = .72f))))
@@ -71,17 +71,17 @@ private val Mint = Color(0xFFD5E8D4)
             Box(Modifier.fillMaxWidth(p).fillMaxHeight().background(Mint)) } }
     }
 
-@Composable private fun Header(title: String, action: String? = null) = Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable internal fun Header(title: String, action: String? = null) = Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(title, Modifier.weight(1f), style = T3.title, color = MojaLossColors.Ink)
     action?.let { Text(it, style = T3.meta, color = MojaLossColors.SecondaryInk); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = MojaLossColors.SecondaryInk) }
 }
-@Composable private fun Strip(gap: Dp = 10.dp, content: @Composable RowScope.() -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(gap), content = content)
+@Composable internal fun Strip(gap: Dp = 10.dp, content: @Composable RowScope.() -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(gap), content = content)
 
-@Composable private fun Glass(modifier: Modifier = Modifier, shape: RoundedCornerShape = R20, content: @Composable BoxScope.() -> Unit) = Box(modifier.clip(shape)
+@Composable internal fun Glass(modifier: Modifier = Modifier, shape: RoundedCornerShape = R20, content: @Composable BoxScope.() -> Unit) = Box(modifier.clip(shape)
     .background(Brush.verticalGradient(listOf(MojaLossColors.GlassTop.copy(alpha = .70f), MojaLossColors.GlassBottom.copy(alpha = .55f))))
     .border(.75.dp, MojaLossColors.GlassRim.copy(alpha = .6f), shape), content = content)
 
-@Composable private fun TopBar() = Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable internal fun TopBar() = Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
     Text("MojaLoss", Modifier.weight(1f), style = T3.title.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp), color = MojaLossColors.Ink)
     listOf(Icons.Outlined.BookmarkBorder to "My List", Icons.Outlined.Download to "Downloads").forEach { (i, d) ->
         Box(Modifier.padding(start = 8.dp).size(40.dp).clip(CircleShape).background(MojaLossColors.ControlGlass.copy(alpha = .6f)).border(.75.dp, MojaLossColors.GlassRim.copy(alpha = .5f), CircleShape), contentAlignment = Alignment.Center) {
@@ -89,7 +89,7 @@ private val Mint = Color(0xFFD5E8D4)
     }
 }
 
-@Composable private fun Featured(h: Dp) = Column {
+@Composable internal fun Featured(h: Dp) = Column {
     Box(Modifier.fillMaxWidth().height(h).clip(R28).background(Brush.linearGradient(listOf(Color(0xFF557A4E), Color(0xFF243A2B), Color(0xFF0B110E))))) {
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Transparent, 1f to Color.Black.copy(alpha = .78f))))
         Box(Modifier.matchParentSize().border(.75.dp, Color.White.copy(alpha = .12f), R28))
@@ -110,14 +110,14 @@ private val Mint = Color(0xFFD5E8D4)
     }
 }
 
-private val logoSlugs = listOf("netflix", "prime", "hbo", "hulu", "apple", "paramount", "crunchyroll")
-@Composable private fun Logos() = Strip(12.dp) {
+internal val logoSlugs = listOf("netflix", "prime", "hbo", "hulu", "apple", "paramount", "crunchyroll")
+@Composable internal fun Logos() = Strip(12.dp) {
     logoSlugs.forEach { s -> val l = platformLogo(s)!!
         Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Color(l.brand)).border(.75.dp, Color.White.copy(alpha = .16f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
             Image(painterResource(l.drawable), s, Modifier.size(26.dp), colorFilter = ColorFilter.tint(Color.White)) } }
 }
 
-@Composable private fun Coming(d: Triple<String, String, String>) = Glass(Modifier.width(168.dp), R16) {
+@Composable internal fun Coming(d: Triple<String, String, String>) = Glass(Modifier.width(168.dp), R16) {
     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(38.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(d.first.substringBefore(' ').uppercase(), style = T3.badge, color = MojaLossColors.SecondaryInk)
@@ -129,7 +129,7 @@ private val logoSlugs = listOf("netflix", "prime", "hbo", "hulu", "apple", "para
         }
     }
 }
-@Composable private fun Collection(name: String, count: String, hues: List<Long>) = Box(Modifier.width(220.dp).height(120.dp).clip(R20)
+@Composable internal fun Collection(name: String, count: String, hues: List<Long>) = Box(Modifier.width(220.dp).height(120.dp).clip(R20)
     .background(Brush.linearGradient(hues.map { Color(it) } + Color(0xFF0B110E)))) {
     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = .65f), .7f to Color.Transparent)))
     Box(Modifier.matchParentSize().border(.75.dp, Color.White.copy(alpha = .12f), R20))
@@ -139,13 +139,13 @@ private val logoSlugs = listOf("netflix", "prime", "hbo", "hulu", "apple", "para
         Text(count, style = T3.meta, color = Color.White.copy(alpha = .72f))
     }
 }
-@Composable private fun SearchPill(modifier: Modifier) = Row(modifier.clip(CircleShape)
+@Composable internal fun SearchPill(modifier: Modifier) = Row(modifier.clip(CircleShape)
     .background(MojaLossColors.NavigationGlass.copy(alpha = .92f)).border(.75.dp, MojaLossColors.GlassRim, CircleShape).padding(horizontal = 22.dp, vertical = 14.dp),
     verticalAlignment = Alignment.CenterVertically) {
     Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = MojaLossColors.Ink); Text("  Search movies & shows", style = T3.card.copy(fontWeight = FontWeight.Medium), color = MojaLossColors.Ink)
 }
 
-private val collHues = listOf(listOf(0xFF8A6A2A, 0xFF3A2A10), listOf(0xFF7A1E2A, 0xFF2A0E14), listOf(0xFF2A4A6A, 0xFF101C2A), listOf(0xFF3A5A3A, 0xFF102010))
+internal val collHues = listOf(listOf(0xFF8A6A2A, 0xFF3A2A10), listOf(0xFF7A1E2A, 0xFF2A0E14), listOf(0xFF2A4A6A, 0xFF101C2A), listOf(0xFF3A5A3A, 0xFF102010))
 
 @Composable fun HomeV3(wide: Boolean) = Box(Modifier.fillMaxSize()) {
     val cw = if (wide) 210.dp else 168.dp; val pw = if (wide) 132.dp else 112.dp
@@ -223,27 +223,27 @@ private val collHues = listOf(listOf(0xFF8A6A2A, 0xFF3A2A10), listOf(0xFF7A1E2A,
 
 /* ---------------- Home v4: robustness pass (states, long titles, font scale, Browse entry) ---------------- */
 
-@Composable private fun HeaderAll(title: String, action: String? = "All") = Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable internal fun HeaderAll(title: String, action: String? = "All") = Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(title, Modifier.weight(1f).semantics { heading() }, style = T3.title, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     action?.let { Row(Modifier.clip(CircleShape).padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(it, style = T3.meta, color = MojaLossColors.Ink); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = MojaLossColors.Ink) } }
 }
-@Composable private fun SeeAllTile(w: Dp, h: Dp) = Glass(Modifier.size(w, h), R16) {
+@Composable internal fun SeeAllTile(w: Dp, h: Dp) = Glass(Modifier.size(w, h), R16) {
     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Outlined.GridView, null, tint = MojaLossColors.Ink); Text("See all", style = T3.card, color = MojaLossColors.Ink) }
 }
-@Composable private fun Skel(w: Dp, h: Dp, r: Dp = 16.dp) = Box(Modifier.size(w, h).clip(RoundedCornerShape(r)).background(MojaLossColors.Ink.copy(alpha = .08f)))
-@Composable private fun SkeletonRow(w: Dp, h: Dp) = Column {
+@Composable internal fun Skel(w: Dp, h: Dp, r: Dp = 16.dp) = Box(Modifier.size(w, h).clip(RoundedCornerShape(r)).background(MojaLossColors.Ink.copy(alpha = .08f)))
+@Composable internal fun SkeletonRow(w: Dp, h: Dp) = Column {
     Skel(140.dp, 16.dp, 6.dp); Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { repeat(4) { Skel(w, h) } }
 }
-@Composable private fun Banner(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String, action: String?) = Glass(Modifier.fillMaxWidth(), R20) {
+@Composable internal fun Banner(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String, action: String?) = Glass(Modifier.fillMaxWidth(), R20) {
     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = MojaLossColors.Ink)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { Text(title, style = T3.card, color = MojaLossColors.Ink); Text(body, style = T3.meta, color = MojaLossColors.SecondaryInk) }
         action?.let { Text(it, Modifier.clip(CircleShape).background(MojaLossColors.Forest).padding(horizontal = 14.dp, vertical = 10.dp), style = T3.card, color = MojaLossColors.OnForest) }
     }
 }
-@Composable private fun BrowseFooter() = Glass(Modifier.fillMaxWidth().heightIn(min = 56.dp), R20) {
+@Composable internal fun BrowseFooter() = Glass(Modifier.fillMaxWidth().heightIn(min = 56.dp), R20) {
     Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.GridView, null, tint = MojaLossColors.Ink)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { Text("Browse the full library", style = T3.card, color = MojaLossColors.Ink); Text("11,786 titles · filters by genre, year, language", style = T3.meta, color = MojaLossColors.SecondaryInk) }
@@ -251,7 +251,7 @@ private val collHues = listOf(listOf(0xFF8A6A2A, 0xFF3A2A10), listOf(0xFF7A1E2A,
     }
 }
 
-private val longToday = sampleToday.toMutableList().also { it[0] = it[0].copy(name = "Outlander: Blood of My Blood — The Extended Collector's Edition") }
+internal val longToday = sampleToday.toMutableList().also { it[0] = it[0].copy(name = "Outlander: Blood of My Blood — The Extended Collector's Edition") }
 
 @Composable fun HomeV4(wide: Boolean, mode: String = "ready") = Box(Modifier.fillMaxSize()) {
     val cw = if (wide) 210.dp else 168.dp; val pw = if (wide) 132.dp else 112.dp
