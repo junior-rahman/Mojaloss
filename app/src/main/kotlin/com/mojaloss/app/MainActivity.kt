@@ -453,6 +453,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                                 preparingTitleId = preparingTitleId, feedActive = homeVisible,
                                                                 onDownloads = if (preview) null else ({ navigate(DownloadsRoute) }),
                                                                 streamingPlatforms = if (preview || !online) null else streamingPlatforms,
+                                                                offline = !online && !preview,
                                                                 onRequestStreamingPlatforms = { if (connected != null && !preview) model.loadStreamingPlatforms() },
                                                                 onStreamingPlatformSelected = { platform -> navigate(PlatformRoute(platform.id, platform.name)) },
                                                                 banner = if (preview) null else homeBanner(online, appUpdate, ::openUpdates,

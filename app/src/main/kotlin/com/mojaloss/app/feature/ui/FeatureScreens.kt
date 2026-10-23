@@ -121,6 +121,8 @@ fun HomeScreen(
     onRequestStreamingPlatforms: (() -> Unit)? = null,
     onStreamingPlatformSelected: ((com.mojaloss.core.model.StreamingPlatform) -> Unit)? = null,
     banner: (@Composable () -> Unit)? = null,
+    /** No validated internet: hide every row that needs the server instead of showing errors. */
+    offline: Boolean = false,
 ) {
     val titles = snapshot.titles.distinctBy { it.id }
     val motion = LocalMotionPolicy.current
@@ -140,7 +142,7 @@ fun HomeScreen(
     val heroVisible by remember(listState) { derivedStateOf {
         listState.layoutInfo.visibleItemsInfo.any { it.key == "featured" }
     } }
-    val platformVisible by remember(listState) { derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "platforms" } } }
+    val platformVisible by remember(listState) { derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "collections-bottom" } } }
     val recentUploadsVisible by remember(listState) { derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "recent-uploads-bottom" } } }
     val visibleShelves by remember(listState) { derivedStateOf {
         val keys = listState.layoutInfo.visibleItemsInfo.map { it.key }.toSet()
@@ -187,12 +189,10 @@ fun HomeScreen(
                 onSeeAll?.let { action -> TextButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) { Text("Explore library") } }
             }
             if (banner != null) item(key = "home-banner") { banner() }
-            item(key = "platforms") { PlatformSection(platformState, onRequestPlatforms, onPlatformSelected, snapshot.isConnectionVerified,
-                platformPreviewState, onPlatformPreviewRequested, onTitle, feedActive, featuredScopeKey) }
             item(key = "continue") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeading("Continue watching")
-                    if (resumeState.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!offline && resumeState.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(resumeState.message ?: "Couldn’t update progress", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
                         onResumeRetry?.let { retry -> TextButton(onClick = retry) { Text(if (snapshot.isConnectionVerified) "Retry" else "Reconnect") } }
                     }
@@ -205,18 +205,18 @@ fun HomeScreen(
                         modifier = Modifier.testTag("continue-empty"))
                 }
             }
-            if (streamingPlatforms != null) item(key = "streaming-platforms") {
+            if (!offline && streamingPlatforms != null) item(key = "streaming-platforms") {
                 StreamingPlatformRow(streamingPlatforms, onRequestStreamingPlatforms, onStreamingPlatformSelected)
             }
-            HomeShelfKind.entries.forEach { kind ->
+            if (!offline) HomeShelfKind.entries.forEach { kind ->
                 if (kind in shelfStates || onRequestShelf != null && !snapshot.isDemo) item(key = "shelf:${kind.name}") {
                     HomeCatalogShelf(kind, shelfStates[kind] ?: HomeShelfState(), snapshot.isConnectionVerified, feedActive, onTitle,
                         onShelfRetry?.let { callback -> { callback(kind) } }, onShelfLoadMore?.let { callback -> { callback(kind) } },
                         onShelfSeeAll?.let { callback -> { source -> callback(kind, source) } })
                 }
             }
-            item(key = "collections-bottom") { CollectionSection(platformState, shelfSourceIds, onPlatformSelected) }
-            if (!snapshot.isDemo && (recentUploadsState != null || onRequestRecentUploads != null)) item(key = "recent-uploads-bottom") {
+            if (!offline) item(key = "collections-bottom") { CollectionSection(platformState, shelfSourceIds, onPlatformSelected) }
+            if (!offline && !snapshot.isDemo && (recentUploadsState != null || onRequestRecentUploads != null)) item(key = "recent-uploads-bottom") {
                 RecentUploadsSection(recentUploadsState ?: HomeResumeState(), snapshot.isConnectionVerified,
                     onTitle, onRecentUploadsSeeAll, onRequestRecentUploads)
             }
