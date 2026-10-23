@@ -1053,6 +1053,24 @@ class AppViewModel(
     fun resumeDownload(id: String) { offlineDownloads?.resume(id) }
     fun retryDownload(id: String) { offlineDownloads?.retry(id) }
     fun removeDownload(id: String) { offlineDownloads?.remove(id) }
+    private val seriesBackfillTried = mutableSetOf<String>()
+    /** Legacy rows lack a series name; look it up once per series when connected. Failures fall back to "Unknown series". */
+    fun backfillDownloadSeriesNames() {
+        val engine = offlineDownloads ?: return
+        if (repository.session.value !is SessionState.Connected) return
+        val missing = engine.library.value.items.filter { it.title.kind == MediaKind.EPISODE && it.title.seriesTitle == null }
+            .groupBy { it.title.seriesId ?: "episode:${it.title.id}" }.filterKeys { seriesBackfillTried.add(it) }
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            missing.forEach { (key, rows) ->
+                val name = runCatching {
+                    val lookup = if (key.startsWith("episode:")) repository.details(rows.first().title.id) else repository.details(key)
+                    (lookup as? OperationResult.Success)?.value?.let { if (it.kind == MediaKind.SERIES) it.title else it.seriesTitle }
+                }.getOrNull()
+                if (name.isNullOrBlank()) seriesBackfillTried.remove(key) else rows.forEach { engine.updateSeriesTitle(it.id, name) }
+            }
+        }
+    }
 
     fun requestDownload(title: MediaTitle) {
         val engine = offlineDownloads ?: run { postNotice("Downloads are not available in this preview."); return }

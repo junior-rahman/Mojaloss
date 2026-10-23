@@ -639,6 +639,7 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                             }
                                         }
                                         entry<DownloadsRoute> {
+                                            LaunchedEffect(online, connected?.scope) { if (online && connected != null && !preview) model.backfillDownloadSeriesNames() }
                                             AdaptiveContentPane(Modifier.safeDrawingPadding()) {
                                                 DownloadsScreen(downloadLibrary, onClose = { back() },
                                                     onPlay = {

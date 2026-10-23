@@ -495,6 +495,11 @@ class OfflineDownloads internal constructor(
         manager?.pauseDownloads()
         applyPolicy(); refresh()
     }
+    /** Backfill a legacy episode row's series name (metadata only; never touches transfer state). */
+    fun updateSeriesTitle(id: String, seriesTitle: String) {
+        val clean = seriesTitle.trim().take(200).takeIf { it.isNotEmpty() } ?: return
+        updateRow(id) { row -> if (row.title.seriesTitle == null) row.copy(title = row.title.copy(seriesTitle = clean)) else row }
+    }
     private fun updateRow(id: String, transform: (StoredDownload) -> StoredDownload) {
         appScope.launch { mutationMutex.withLock {
             withContext(Dispatchers.IO) { synchronized(lock) {

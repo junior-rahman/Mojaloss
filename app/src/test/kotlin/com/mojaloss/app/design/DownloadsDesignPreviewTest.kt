@@ -13,8 +13,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
-import com.mojaloss.app.feature.ui.DownloadsDesignA
-import com.mojaloss.app.feature.ui.DownloadsDesignB
+import com.mojaloss.app.feature.ui.DownloadsScreen
 import com.mojaloss.core.model.*
 import com.mojaloss.core.ui.MojaLossBackdrop
 import com.mojaloss.core.ui.MojaLossColors
@@ -39,13 +38,15 @@ class DownloadsDesignPreviewTest {
             status, done * 1_000_000, mb * 1_000_000)
 
     // Sample data. Series names are placeholders: the real rows lacked series names (the bug being fixed).
-    private val sample = groupDownloads(listOf(
+    private val sample = DownloadLibrary(listOf(
         ep("e4", "Malware", "Sample Series A", 1, 4, 336), ep("e3", "Reboot", "Sample Series A", 1, 3, 335),
         ep("e2", "Theseus", "Sample Series A", 1, 2, 359),
         ep("e1", "No Strings", "No Strings", 1, 1, 798),
         ep("e5", "Episode 2", "No Strings", 1, 2, 780, DownloadStatus.DOWNLOADING, 312),
         DownloadItem("m1", "sample", MediaTitle("m1", "Matchbox: The Movie", MediaKind.MOVIE, year = 2026), DownloadStatus.READY, 1_420_000_000, 1_420_000_000),
-    ))
+    ), initialized = true, ownerKey = "sample", usedBytes = 2_870_000_000, freeBytes = 41_200_000_000)
+
+    @androidx.compose.runtime.Composable private fun screen() = DownloadsScreen(sample, {}, {}, {}, {}, {}, {}, {})
 
     private fun render(file: String, dark: Boolean, design: @androidx.compose.runtime.Composable () -> Unit) {
         rule.setContent {
@@ -65,12 +66,6 @@ class DownloadsDesignPreviewTest {
         out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun designADark() = render("downloads-A.png", true) { DownloadsDesignA(sample, 2_870_000_000, 10_737_418_240, 41_200_000_000) }
-    @Test fun designBDark() = render("downloads-B.png", true) {
-        DownloadsDesignB(sample, 2_870_000_000, 10_737_418_240, 41_200_000_000, initiallyExpanded = setOf("sample series a", "no strings"))
-    }
-    @Test fun designALight() = render("downloads-A-light.png", false) { DownloadsDesignA(sample, 2_870_000_000, 10_737_418_240, 41_200_000_000) }
-    @Test fun designBLight() = render("downloads-B-light.png", false) {
-        DownloadsDesignB(sample, 2_870_000_000, 10_737_418_240, 41_200_000_000, initiallyExpanded = setOf("sample series a", "no strings"))
-    }
+    @Test fun downloadsDark() = render("downloads-B.png", true) { screen() }
+    @Test fun downloadsLight() = render("downloads-B-light.png", false) { screen() }
 }
