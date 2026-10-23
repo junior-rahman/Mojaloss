@@ -91,5 +91,5 @@ dependencies {
 
 // Compose preview screenshots need the debug-only ui-test-manifest host activity.
 tasks.withType<Test>().matching { it.name.contains("Release") }.configureEach {
-    filter.excludeTestsMatching("*DownloadsDesignPreviewTest")
+    filter.excludeTestsMatching("*DesignPreviewTest")
 }
