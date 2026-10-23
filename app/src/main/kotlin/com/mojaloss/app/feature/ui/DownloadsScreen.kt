@@ -67,9 +67,9 @@ fun DownloadsScreen(
     }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("downloads-screen")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.ArrowBack, "Back to Home", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
-            Text("Downloads", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            com.mojaloss.core.ui.V4Title("Downloads", Modifier.weight(1f).padding(start = 12.dp))
             IconButton(onClick = { settingsOpen = true }, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.Tune, "Download settings", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
         }
         LazyColumn(Modifier.fillMaxSize().testTag("downloads-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -100,7 +100,7 @@ fun DownloadsScreen(
             }
             val visible = owned.filter { it.id !in undoPending }
             val groups = groupDownloads(visible)
-            if (groups.series.isNotEmpty()) item(key = "series-label") { Text("SERIES · ${groups.series.size}", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
+            if (groups.series.isNotEmpty()) item(key = "series-label") { com.mojaloss.core.ui.V4SectionLabel("Series · ${groups.series.size}") }
             groups.series.forEach { series ->
                 val open = series.key !in collapsed
                 item(key = "series-${series.key}") {
@@ -115,7 +115,7 @@ fun DownloadsScreen(
                     } }
                 }
             }
-            if (groups.movies.isNotEmpty()) item(key = "movies-label") { Text("MOVIES · ${groups.movies.size}", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
+            if (groups.movies.isNotEmpty()) item(key = "movies-label") { com.mojaloss.core.ui.V4SectionLabel("Movies · ${groups.movies.size}") }
             items(groups.movies, key = { it.id }) { item -> SwipeRow(item, ::swipeRemove) {
                 DownloadRow(item, { onPlay(item) }, { onPause(item) }, { onResume(item) }, { onRetry(item) }, { pendingRemoval = item },
                     Modifier.animateItem(fadeInSpec = if (motion.animationsEnabled) tween(motion.pageDurationMillis) else null, placementSpec = null, fadeOutSpec = null))
@@ -149,14 +149,27 @@ fun DownloadsScreen(
 
 @Composable
 private fun StorageSummary(usedBytes: Long, quota: Long, freeBytes: Long?) {
-    Column(Modifier.fillMaxWidth().testTag("download-storage"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("${downloadSize(usedBytes)} used", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            Text("${downloadSize(quota)} limit", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
+    val fraction = if (quota > 0) (usedBytes.toFloat() / quota).coerceIn(0f, 1f) else 0f
+    val ring = MojaLossColors.Forest; val track = MojaLossColors.Ink.copy(alpha = .1f)
+    GlassSurface(Modifier.fillMaxWidth().testTag("download-storage").semantics(mergeDescendants = true) {
+        contentDescription = "${downloadSize(usedBytes)} used of ${downloadSize(quota)} limit" + (freeBytes?.takeIf { it >= 0 }?.let { ", ${downloadSize(it)} free on device" } ?: "")
+    }) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                    val sw = 7.dp.toPx(); val st = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    val inset = sw / 2; val sz = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw); val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+                    drawArc(track, 0f, 360f, false, tl, sz, style = st)
+                    if (fraction > 0f) drawArc(ring, -90f, 360f * fraction.coerceAtLeast(.02f), false, tl, sz, style = st)
+                }
+                Text("${(fraction * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.Ink)
+            }
+            Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${downloadSize(usedBytes)} used", style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink)
+                Text("${downloadSize(quota)} limit", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
+                freeBytes?.takeIf { it >= 0 }?.let { Text("${downloadSize(it)} free on device", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
+            }
         }
-        LinearProgressIndicator(progress = { if (quota > 0) (usedBytes.toFloat() / quota).coerceIn(0f, 1f) else 0f },
-            Modifier.fillMaxWidth().height(3.dp), color = MojaLossColors.Forest, trackColor = MojaLossColors.SurfaceHigh)
-        freeBytes?.takeIf { it >= 0 }?.let { Text("${downloadSize(it)} free on device", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
     }
 }
 

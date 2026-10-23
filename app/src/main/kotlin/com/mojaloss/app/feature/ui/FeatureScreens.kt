@@ -49,6 +49,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -596,14 +598,15 @@ fun SearchScreen(snapshot: CatalogSnapshot, query: String, onQuery: (String) -> 
     val focus = LocalFocusManager.current
     if (trimmed.isNotEmpty() && queryMatches) ObserveCatalogDemand(snapshot, gridState)
     Column(Modifier.fillMaxSize()) {
-        Surface(color = MojaLossColors.Porcelain.copy(alpha = .96f)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(value = query, onValueChange = onQuery, modifier = Modifier.weight(1f), singleLine = true,
-                    label = { Text("Search movies and series") }, leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(21.dp)) },
-                    trailingIcon = if (query.isNotEmpty()) { { IconButton(onClick = { onQuery("") }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Close, "Clear search", Modifier.size(20.dp)) } } } else null,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus() }), shape = RoundedCornerShape(16.dp))
-                if (onClose != null) CatalogCloseAction(onClose) else CompactAccountAction()
-            }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (onClose != null) CatalogCloseAction(onClose)
+            OutlinedTextField(value = query, onValueChange = onQuery, modifier = Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = "Search movies and series" }, singleLine = true,
+                placeholder = { Text("Movies and series", maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(21.dp)) },
+                trailingIcon = if (query.isNotEmpty()) { { IconButton(onClick = { onQuery("") }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Close, "Clear search", Modifier.size(20.dp)) } } } else null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { SearchRecents.add(trimmed); keyboard?.hide(); focus.clearFocus() }), shape = CircleShape,
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MojaLossColors.ControlGlass.copy(alpha = .6f), focusedContainerColor = MojaLossColors.ControlGlass.copy(alpha = .8f),
+                    unfocusedBorderColor = MojaLossColors.GlassRim, focusedBorderColor = MojaLossColors.Forest))
+            if (onClose == null) CompactAccountAction()
         }
         CatalogRefreshContainer(snapshot, Modifier.weight(1f), enabled = trimmed.isNotEmpty() && queryMatches) {
             if (trimmed.isNotEmpty() && (!queryMatches || snapshot.titles.isEmpty() && snapshot.status == ContentStatus.LOADING)) {
@@ -611,9 +614,9 @@ fun SearchScreen(snapshot: CatalogSnapshot, query: String, onQuery: (String) -> 
             } else LazyVerticalGrid(state = gridState, columns = GridCells.Adaptive(posterMinimumWidth()), modifier = Modifier.fillMaxSize().testTag("search-catalog").catalogPageActions(snapshot),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (trimmed.isNotEmpty() && queryMatches && needsCatalogNotice(snapshot)) item(span = { GridItemSpan(maxLineSpan) }) { CatalogNotice(snapshot) }
-                if (trimmed.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("Find a title", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk, modifier = Modifier.padding(top = 8.dp)) }
+                if (trimmed.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { SearchEmptyState(onQuery) }
                 else if (queryMatches && results.isEmpty() && confirmedCatalog(snapshot)) item(span = { GridItemSpan(maxLineSpan) }) { CompactEmpty("No results for “$trimmed”", "Try another title or spelling.") }
-                else gridItems(results, key = { it.id }) { title -> PosterCard(title, { focus.clearFocus(); keyboard?.hide(); onTitle(title) }, Modifier.animateItem(fadeInSpec = if (motion.animationsEnabled) tween(180) else null, placementSpec = null, fadeOutSpec = null)) }
+                else gridItems(results, key = { it.id }) { title -> PosterCard(title, { SearchRecents.add(trimmed); focus.clearFocus(); keyboard?.hide(); onTitle(title) }, Modifier.animateItem(fadeInSpec = if (motion.animationsEnabled) tween(180) else null, placementSpec = null, fadeOutSpec = null)) }
                 if (trimmed.isNotEmpty() && queryMatches && snapshot.isLoadingMore) items(2, key = { "append-skeleton-$it" }) { SkeletonCard(Modifier.testTag("catalog-append-skeleton-$it")) }
                 if (trimmed.isNotEmpty() && queryMatches) item(span = { GridItemSpan(maxLineSpan) }) { CatalogPagingFooter(snapshot) }
             }
@@ -703,25 +706,24 @@ fun ConnectScreen(session: SessionState, onQuickConnect: (String) -> Unit, onPas
     }
     val busy = session == SessionState.Connecting || session is SessionState.Waiting || session is SessionState.Restoring
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item { BrandHeader() }
         item {
-            Spacer(Modifier.height(12.dp))
-            Text("Your stories.\nOne beautiful home.", style = MaterialTheme.typography.headlineLarge)
-            Spacer(Modifier.height(10.dp))
-            Text("Connect the server you already use to bring your movies, series and saved titles together.", color = MojaLossColors.SecondaryInk, style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("MojaLoss", style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, fontWeight = FontWeight.Bold), color = MojaLossColors.Ink, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+                Text("Your movies and series, one beautiful home.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk, textAlign = TextAlign.Center)
+            }
         }
         item {
-            GlassSurface(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Connect to MojaLoss", style = MaterialTheme.typography.titleLarge)
+            GlassSurface(Modifier.fillMaxWidth(), 28.dp) {
+                Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("Connect to your server", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MojaLossColors.Ink)
                     OutlinedTextField(value = server, onValueChange = { server = it }, enabled = !busy, label = { Text("Server URL") }, placeholder = { Text("https://your-server") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), singleLine = true, shape = RoundedCornerShape(13.dp))
                     Text("Use the exact server address from your working Jellyfin app.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
                     when (session) {
                         SessionState.Connecting -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Connecting…") }
                         is SessionState.Restoring -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Checking your saved account…") }
                         is SessionState.Waiting -> {
-                            Text("Approve this connection", style = MaterialTheme.typography.titleMedium)
-                            Text(session.code, style = MaterialTheme.typography.headlineLarge, color = MojaLossColors.Forest)
+                            V4SectionLabel("Quick Connect code")
+                            QuickConnectCode(session.code)
                             Text("On a device already signed in to your server, open Settings → Quick Connect and enter this code.", style = MaterialTheme.typography.bodyMedium)
                             codeRemainingSeconds?.let { remaining -> Text(if (remaining > 0) "Code expires in ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}" else "Code expired. Request a new code.", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
                         }
@@ -768,6 +770,18 @@ fun SettingsScreen(preferences: AppPreferences, accountName: String?, onPreferen
     var showSignOut by remember { mutableStateOf(false) }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { PageHeader("Settings", onBack) }
+        if (onCheckUpdates != null) item {
+            GlassSurface(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.SystemUpdate, null, tint = MojaLossColors.Ink)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("App updates", style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink)
+                        Text(appVersion?.let { "Version $it · updates come from GitHub releases" } ?: "Updates come from GitHub releases", style = MaterialTheme.typography.bodySmall, color = MojaLossColors.SecondaryInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    ForestButton("Check", onCheckUpdates, modifier = Modifier.testTag("settings-app-updates"))
+                }
+            }
+        }
         if (accountVerified && profileState != null) item { ServerProfileSection(profileState, onProfileRefresh ?: {}) }
         else item {
             GlassSurface(Modifier.fillMaxWidth()) {
@@ -779,50 +793,36 @@ fun SettingsScreen(preferences: AppPreferences, accountName: String?, onPreferen
             }
         }
         if (accountName != null && !accountVerified && onReconnect != null) item { ForestButton("Reconnect account", onReconnect, modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.Link) }
-        item { SectionHeading("Playback") }
+        item { SettingsGroup("Playback") {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                PreferenceSelector("Audio language", "Used when this language is available.", preferences.audioLanguage, listOf("System", "English", "Bengali", "Hindi", "Spanish")) { onPreferences(preferences.copy(audioLanguage = it)) }
+                SettingsDivider()
+                PreferenceSelector("Subtitles", "Choose a preference; each title’s available tracks may differ.", preferences.subtitleLanguage, listOf("Off", "System", "English", "Bengali", "Hindi", "Spanish")) { onPreferences(preferences.copy(subtitleLanguage = it)) }
+            }
+        } }
+        item { SettingsGroup("Appearance & comfort") {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                PreferenceSwitch("Reduce motion", "Keep transitions gentle and minimize movement.", preferences.reducedMotion) { onPreferences(preferences.copy(reducedMotion = it)) }
+                SettingsDivider()
+                PreferenceSwitch("Touch feedback", "Subtle haptics for meaningful actions, when allowed by your device.", preferences.haptics) { onPreferences(preferences.copy(haptics = it)) }
+            }
+        } }
         item {
-            GlassSurface(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                    PreferenceSelector("Audio language", "Used when this language is available.", preferences.audioLanguage, listOf("System", "English", "Bengali", "Hindi", "Spanish")) { onPreferences(preferences.copy(audioLanguage = it)) }
-                    HorizontalDivider(color = MojaLossColors.NavigationGlass)
-                    PreferenceSelector("Subtitles", "Choose a preference; each title’s available tracks may differ.", preferences.subtitleLanguage, listOf("Off", "System", "English", "Bengali", "Hindi", "Spanish")) { onPreferences(preferences.copy(subtitleLanguage = it)) }
+            val uri = LocalUriHandler.current
+            SettingsGroup("About") {
+                Column {
+                    if (onCheckUpdates != null) { SettingsRow(Icons.Outlined.Update, "Check for updates", appVersion?.let { "Installed $it" } ?: "From GitHub releases", onCheckUpdates); SettingsDivider() }
+                    SettingsRow(Icons.Outlined.Feedback, "Request a title or report a problem", "Opens mojaloss.stream/request in your browser", { runCatching { uri.openUri(SITE_REQUEST_URL) } }, Modifier.testTag("settings-request-report"), external = true)
+                    if (onCopyErrorReport != null) { SettingsDivider(); SettingsRow(Icons.Outlined.ContentCopy, "Copy error report", "No passwords or tokens are included", onCopyErrorReport) }
+                    SettingsDivider()
+                    SettingsRow(Icons.Outlined.Info, "Licences", "Platform logos: Simple Icons (CC0)", null)
                 }
             }
         }
-        item { SectionHeading("Comfort & interaction") }
-        item {
-            GlassSurface(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                    PreferenceSwitch("Reduce motion", "Keep transitions gentle and minimize movement.", preferences.reducedMotion) { onPreferences(preferences.copy(reducedMotion = it)) }
-                    HorizontalDivider(color = MojaLossColors.NavigationGlass)
-                    PreferenceSwitch("Touch feedback", "Subtle haptics for meaningful actions, when allowed by your device.", preferences.haptics) { onPreferences(preferences.copy(haptics = it)) }
-                }
-            }
-        }
-        item {
-            Text("Forest & Porcelain / Sage", style = MaterialTheme.typography.labelLarge, color = MojaLossColors.Forest)
-            Spacer(Modifier.height(5.dp))
-            Text("Your display and playback preferences stay on this device.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
-        }
-        if (accountName != null) {
-            // Keep update access independent of server/account availability.
-            item { OutlinedButton(onClick = { showSignOut = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(14.dp)) { Icon(Icons.Outlined.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sign out") } }
-        }
-        item { RequestReportRow() }
-        if (onCheckUpdates != null) item {
-            GlassSurface(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("App updates", style = MaterialTheme.typography.titleSmall)
-                        appVersion?.let { Text("Version $it", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk) }
-                    }
-                    TextButton(onClick = onCheckUpdates, modifier = Modifier.heightIn(min = 48.dp).testTag("settings-app-updates")) { Text("Check for updates") }
-                }
-            }
-        }
-        if (onCopyErrorReport != null) item {
-            TextButton(onClick = onCopyErrorReport, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy error report") }
-        }
+        if (accountName != null) item { SettingsGroup("Account") {
+            SettingsRow(Icons.Outlined.Logout, "Sign out", "Removes this connection and its offline downloads", { showSignOut = true })
+        } }
+        item { Text("Forest & Porcelain / Sage · preferences stay on this device.", style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk) }
     }
     if (showSignOut) AlertDialog(
         onDismissRequest = { showSignOut = false }, title = { Text("Sign out?") },
@@ -1210,3 +1210,63 @@ internal fun titleMetadata(title: MediaTitle): String = listOfNotNull(
 ).joinToString(" · ")
 internal fun durationLabel(ms: Long): String { if (ms <= 0) return ""; val minutes = ms / 60_000; return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m" }
 internal fun positionLabel(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60) }
+
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionHeading(title)
+    GlassSurface(Modifier.fillMaxWidth()) { content() }
+}
+
+@Composable
+private fun SettingsDivider() = Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(.5.dp).background(MojaLossColors.GlassRim))
+
+/** v4 grouped settings row: icon, two lines, ›. 60 dp min height; whole row is the target. */
+@Composable
+private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier, external: Boolean = false) {
+    Row(modifier.fillMaxWidth().heightIn(min = 60.dp).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .padding(horizontal = 16.dp, vertical = 10.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MojaLossColors.Ink)
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MojaLossColors.SecondaryInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (onClick != null) Icon(if (external) Icons.Outlined.OpenInNew else Icons.Outlined.ChevronRight, if (external) "Opens in browser" else null, tint = MojaLossColors.SecondaryInk)
+    }
+}
+
+
+/** v4 Quick Connect code: one box per character, read as the whole code. Wraps at large font. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun QuickConnectCode(code: String) {
+    val boxW = 44.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    FlowRow(Modifier.fillMaxWidth().testTag("quick-connect-code").clearAndSetSemantics { contentDescription = "Quick Connect code ${code.toList().joinToString(" ")}" },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        code.forEach { c -> Box(Modifier.size(boxW, boxW * 1.27f).clip(RoundedCornerShape(12.dp)).background(MojaLossColors.Ink.copy(alpha = .07f))
+            .border(.75.dp, MojaLossColors.GlassRim, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Text(c.toString(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MojaLossColors.Ink) } }
+    }
+}
+
+
+/** Recent searches for this app session only (never persisted or sent anywhere). */
+internal object SearchRecents {
+    val items = androidx.compose.runtime.mutableStateListOf<String>()
+    fun add(q: String) { val t = q.trim().take(80); if (t.length < 2) return; items.removeAll { it.equals(t, true) }; items.add(0, t); while (items.size > 6) items.removeAt(items.lastIndex) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchEmptyState(onQuery: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("search-empty"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (SearchRecents.items.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            V4SectionLabel("Recent", Modifier.weight(1f))
+            TextButton(onClick = { SearchRecents.items.clear() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear") }
+        }
+        SearchRecents.items.forEach { q -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Search $q") { onQuery(q) }.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.History, null, tint = MojaLossColors.SecondaryInk); Text(q, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+    }
+    V4SectionLabel("Try searching for")
+    Text("A title, part of a title, or a series name. Results come only from your library.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
+}

@@ -1,5 +1,8 @@
 package com.mojaloss.app.feature.player
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.SignalCellularAlt1Bar
+import androidx.compose.material.icons.outlined.CloudOff
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -735,7 +738,7 @@ internal fun MainPlayerContent(
             if (fullscreen) ImmersivePlayerSheetWindow()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Playback options", style = MaterialTheme.typography.titleLarge)
+                com.mojaloss.core.ui.V4Title("Playback options")
                 if (episodeNavigation.currentId == snapshot.mediaId && episodeNavigation.currentId != null) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = { optionsOpen = false; onPreviousEpisode() },
@@ -804,7 +807,8 @@ private fun <T> ValueChooser(label: String, options: List<T>, selectedValue: T, 
             .semantics { stateDescription = if (expanded) "Choices expanded" else "Choices collapsed" }) { Text(label) }
         if (expanded) Column(Modifier.fillMaxWidth().selectableGroup()) {
             options.forEach { option ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (option == selectedValue) com.mojaloss.core.ui.MojaLossColors.Sage.copy(alpha = .5f) else Color.Transparent)
                     .selectable(selected = option == selectedValue, role = Role.RadioButton,
                         onClick = { onSelected(option); expanded = false }).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -905,14 +909,18 @@ internal fun shouldAutoHideControls(overlay: Boolean, phase: PlaybackPhase, opti
 @Composable
 private fun StreamingStatusOverlay(snapshot: com.mojaloss.core.model.PlaybackSnapshot, onDownload: (() -> Unit)?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (snapshot.waitingForNetwork) com.mojaloss.core.ui.GlassSurface(Modifier.testTag("player-offline-indicator"), cornerRadius = 14.dp) {
-            Text(offlineStatusText(snapshot.bufferedAheadMs), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelMedium, color = Color.White)
+        if (snapshot.waitingForNetwork) Row(Modifier.testTag("player-offline-indicator").clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .6f))
+            .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.CloudOff, null, Modifier.size(16.dp), tint = com.mojaloss.core.ui.V4.Mint)
+            Text("  " + offlineStatusText(snapshot.bufferedAheadMs) + " · resumes automatically", style = MaterialTheme.typography.labelMedium, color = Color.White)
         }
         if (snapshot.suggestDownload && onDownload != null) com.mojaloss.core.ui.GlassSurface(Modifier.testTag("player-download-suggestion"), cornerRadius = 16.dp) {
             Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Slow connection. Download this to watch smoothly.", style = MaterialTheme.typography.labelMedium, color = Color.White)
-                TextButton(onClick = onDownload, modifier = Modifier.heightIn(min = 48.dp)) { Text("Download") }
+                Icon(Icons.Outlined.SignalCellularAlt1Bar, null, tint = com.mojaloss.core.ui.MojaLossColors.Ink)
+                Column(Modifier.weight(1f, fill = false).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text("Slow connection", style = MaterialTheme.typography.labelLarge, color = com.mojaloss.core.ui.MojaLossColors.Ink)
+                    Text("Download this to watch smoothly.", style = MaterialTheme.typography.labelMedium, color = com.mojaloss.core.ui.MojaLossColors.SecondaryInk) }
+                com.mojaloss.core.ui.ForestButton("Download", onDownload)
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
             }
         }
