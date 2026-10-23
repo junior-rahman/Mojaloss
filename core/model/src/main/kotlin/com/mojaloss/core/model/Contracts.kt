@@ -36,6 +36,9 @@ interface MediaRepository {
     /** One website page of a platform's movies or series, matched to unique library items. */
     suspend fun streamingPlatformTitles(platformId: Long, kind: MediaKind, page: Int): OperationResult<StreamingPlatformPage> =
         OperationResult.Success(StreamingPlatformPage(emptyList(), null, 0))
+    /** mojaloss.stream public "today" feed, matched to unique library items (empty for other servers). */
+    suspend fun siteToday(force: Boolean = false): OperationResult<List<SiteTodayEntry>> =
+        OperationResult.Success(emptyList())
     /** One visible, server-category-backed Home shelf; this never selects the main catalog. */
     suspend fun homeShelf(kind: HomeShelfKind, sourceId: String? = null, startIndex: Int = 0,
         force: Boolean = false): OperationResult<HomeShelfPage> =

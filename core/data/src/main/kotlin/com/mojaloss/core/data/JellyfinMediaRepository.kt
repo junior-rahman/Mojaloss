@@ -673,6 +673,33 @@ class JellyfinMediaRepository(
             StreamingPlatformPage(titles, (page + 1).takeIf { it <= posts.totalPages }, posts.total)
         }
 
+    private data class TimedToday(val scope: SessionScope, val at: Long, val entries: List<SiteTodayEntry>)
+    @Volatile private var siteTodayCache: TimedToday? = null
+    private val siteTodayMutex = Mutex()
+
+    override suspend fun siteToday(force: Boolean): OperationResult<List<SiteTodayEntry>> =
+        request("Could not load New today. Try again.", diagnosticStage = "home_site_today") { connected ->
+            if (!WebsiteTrending.supported(connected.scope.serverUrl)) return@request emptyList()
+            siteTodayMutex.withLock {
+                val now = System.currentTimeMillis()
+                val cached = siteTodayCache?.takeIf { it.scope == connected.scope && now - it.at in 0 until MojalossSiteApi.MIN_REFRESH_MILLIS }
+                // Even a forced refresh never polls the site more than once per 15 minutes.
+                if (cached != null) return@withLock cached.entries
+                val posts = boundedRead(connected) { MojalossSiteApi.fetchToday() }.take(40)
+                val permits = Semaphore(3)
+                val entries = coroutineScope {
+                    posts.map { post -> async { permits.withPermit {
+                        runCatching { matchLibraryTitle(connected, post.name, post.year, post.kind) }.getOrNull()
+                            ?.takeIf { post.kind == MediaKind.SERIES || it.isPlayable }
+                            ?.let { SiteTodayEntry(it, post.episode, post.isNew, post.fourKAdded) }
+                    } } }.awaitAll().filterNotNull().distinctBy { it.title.id }
+                }
+                if (!isCurrent(connected)) throw CancellationException("Account changed")
+                siteTodayCache = TimedToday(connected.scope, now, entries)
+                entries
+            }
+        }
+
     /** Website labels map to a library item only by unique exact name, year and kind. */
     private suspend fun matchLibraryTitle(connected: ActiveSession, name: String, year: Int?, kind: MediaKind): MediaTitle? {
         val type = if (kind == MediaKind.MOVIE) BaseItemKind.MOVIE else BaseItemKind.SERIES

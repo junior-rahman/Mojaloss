@@ -76,3 +76,12 @@ private fun <T> interleave(a: List<T>, b: List<T>): List<T> {
     for (i in 0 until maxOf(a.size, b.size)) { a.getOrNull(i)?.let(out::add); b.getOrNull(i)?.let(out::add) }
     return out
 }
+
+/** A library-matched post from mojaloss.stream's public "today" feed. */
+data class SiteTodayEntry(val title: MediaTitle, val episodeLabel: String?, val isNew: Boolean, val fourKAdded: Boolean)
+data class SiteTodayState(val status: ContentStatus = ContentStatus.LOADING, val entries: List<SiteTodayEntry> = emptyList(), val message: String? = null) {
+    /** New today: episodes and movies flagged new. */
+    val newToday: List<SiteTodayEntry> get() = entries.filter { it.isNew || it.episodeLabel != null }.distinctBy { it.title.id }
+    val upgradedTo4k: List<SiteTodayEntry> get() = entries.filter { it.fourKAdded }.distinctBy { it.title.id }
+    fun badgeFor(titleId: String): SiteTodayEntry? = entries.firstOrNull { it.title.id == titleId }
+}
