@@ -26,3 +26,7 @@
 -dontwarn org.jspecify.annotations.**
 -dontwarn java.lang.management.**
 -dontwarn javax.annotation.**
+
+# Keep line numbers so crash traces can be retraced with mapping.txt (source file name hidden).
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
