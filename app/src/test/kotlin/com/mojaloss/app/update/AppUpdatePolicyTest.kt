@@ -118,6 +118,18 @@ class AppUpdatePolicyTest {
         assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 12, 12, original, original))
     }
 
+    @Test fun interimSignerUpdatesItselfButNotAcrossSigners() {
+        val interim = setOf(AppUpdatePolicy.INTERIM_CERTIFICATE_SHA256)
+        val pin = setOf(AppUpdatePolicy.CERTIFICATE_SHA256)
+        assertTrue(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 12, 12, interim, interim))
+        assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 12, 12, interim, pin))
+        assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 12, 12, pin, interim))
+    }
+
+    @Test fun releaseAssetNamesAreAccepted() {
+        AppUpdatePolicy.validate(release.copy(assetName = "MojaLoss-0.1.11-release.apk"), release.applicationId, 11, 36)
+    }
+
     @Test fun storageKeepsReserveAndDoesNotOverflowOnLargeValues() {
         val needed = release.size + AppUpdatePolicy.DISK_RESERVE_BYTES
         assertTrue(AppUpdatePolicy.hasSpace(needed, release.size))
