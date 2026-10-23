@@ -67,6 +67,7 @@ import kotlinx.coroutines.withContext
 @Serializable private data object DownloadsRoute : NavKey
 @Serializable private data object PlayerRoute : NavKey
 @Serializable private data class TrailerRoute(val videoId: String) : NavKey
+@Serializable private data class PlatformRoute(val id: Long, val name: String) : NavKey
 private const val PLAYBACK_MOTION_KEY = "MojaLoss.playback"
 
 @UnstableApi
@@ -118,6 +119,9 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
     val appUpdate by application.appUpdater.state.collectAsStateWithLifecycle()
     val activityContext = LocalContext.current
     fun openUpdates() { showAppUpdates = true; application.appUpdater.check() }
+    val online by application.connectivity.online.collectAsStateWithLifecycle()
+    // One quiet check per launch (public GitHub metadata only) so Home can show an update badge.
+    LaunchedEffect(application, online) { if (online && appUpdate.phase == com.mojaloss.app.update.AppUpdatePhase.IDLE) application.appUpdater.check() }
     val demo = remember(application) { PreviewProvider.create(application.appScope) }
     val repository: MediaRepository = repositoryOverride ?: if (preview && demo != null) demo else application.repository
     val factory = remember(repository, playbackOfflineDataSourceFactory, offlineDownloadsOverride) {
@@ -160,6 +164,8 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
     val homeResume by model.homeResume.collectAsStateWithLifecycle()
     val platforms by model.platforms.collectAsStateWithLifecycle()
     val platformPreview by model.platformPreview.collectAsStateWithLifecycle()
+    val streamingPlatforms by model.streamingPlatforms.collectAsStateWithLifecycle()
+    val platformTitles by model.platformTitles.collectAsStateWithLifecycle()
     val profile by model.profile.collectAsStateWithLifecycle()
     val homeShelves by model.homeShelves.collectAsStateWithLifecycle()
     val seriesStarts by model.seriesStarts.collectAsStateWithLifecycle()
@@ -446,6 +452,11 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                                 onMyList = { overlayName = Destination.MY_LIST.name },
                                                                 preparingTitleId = preparingTitleId, feedActive = homeVisible,
                                                                 onDownloads = if (preview) null else ({ navigate(DownloadsRoute) }),
+                                                                streamingPlatforms = if (preview || !online) null else streamingPlatforms,
+                                                                onRequestStreamingPlatforms = { if (connected != null && !preview) model.loadStreamingPlatforms() },
+                                                                onStreamingPlatformSelected = { platform -> navigate(PlatformRoute(platform.id, platform.name)) },
+                                                                banner = if (preview) null else homeBanner(online, appUpdate, ::openUpdates,
+                                                                    downloadLibrary.items.size) { navigate(DownloadsRoute) },
                                                                 recentUploadsState = if (preview) null else homeRecentUploads,
                                                                 onRequestRecentUploads = { if (homeVisible && connected != null && !preview) model.loadHomeRecentUploads() },
                                                                 onRecentUploadsSeeAll = {
@@ -596,6 +607,19 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
                                                         genreError = genres.message, onRequestGenres = { kind, search -> model.loadGenres(kind, search) },
                                                         heading = route.name, subtitle = "Movies and series featuring ${route.name}", onClose = { back() })
                                                 }
+                                            }
+                                        }
+                                        entry<PlatformRoute> { route ->
+                                            LaunchedEffect(route.id) { model.loadPlatformTitles(route.id, platformTitles.kind.takeIf { platformTitles.platformId == route.id } ?: MediaKind.MOVIE) }
+                                            AdaptiveContentPane(Modifier.safeDrawingPadding()) {
+                                                com.mojaloss.app.feature.ui.PlatformTitlesScreen(
+                                                    streamingPlatforms.platforms.firstOrNull { it.id == route.id }
+                                                        ?: com.mojaloss.core.model.StreamingPlatform(route.id, route.name, "", 0),
+                                                    if (platformTitles.platformId == route.id) platformTitles else com.mojaloss.core.model.StreamingPlatformTitlesState(route.id),
+                                                    onKind = { kind -> model.loadPlatformTitles(route.id, kind) },
+                                                    onMore = { model.loadPlatformTitles(route.id, platformTitles.kind, more = true) },
+                                                    onRetry = { model.loadPlatformTitles(route.id, platformTitles.kind) },
+                                                    onTitle = ::openTitle, onBack = { back() })
                                             }
                                         }
                                         entry<SettingsRoute> {

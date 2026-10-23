@@ -59,6 +59,8 @@ data class MediaTitle(
     val watched: Boolean = false,
     val localProgress: LocalPlaybackProgress? = null,
     val trendingRank: Int? = null,
+    /** Parent series name for episodes (server SeriesName); null for movies or legacy rows. */
+    val seriesTitle: String? = null,
 ) {
     val resumePositionMs: Long get() = localProgress?.let { if (it.ended) 0 else it.positionMs } ?: confirmedResumeMs
     val isWatched: Boolean get() = watched || localProgress?.ended == true

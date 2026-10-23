@@ -117,6 +117,10 @@ fun HomeScreen(
     onRequestRecentUploads: (() -> Unit)? = null,
     platformPreviewState: PlatformPreviewState? = null,
     onPlatformPreviewRequested: ((PlatformCollection, Boolean) -> Unit)? = null,
+    streamingPlatforms: com.mojaloss.core.model.StreamingPlatformsState? = null,
+    onRequestStreamingPlatforms: (() -> Unit)? = null,
+    onStreamingPlatformSelected: ((com.mojaloss.core.model.StreamingPlatform) -> Unit)? = null,
+    banner: (@Composable () -> Unit)? = null,
 ) {
     val titles = snapshot.titles.distinctBy { it.id }
     val motion = LocalMotionPolicy.current
@@ -182,6 +186,7 @@ fun HomeScreen(
                 EmptyLibraryPanel()
                 onSeeAll?.let { action -> TextButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) { Text("Explore library") } }
             }
+            if (banner != null) item(key = "home-banner") { banner() }
             item(key = "platforms") { PlatformSection(platformState, onRequestPlatforms, onPlatformSelected, snapshot.isConnectionVerified,
                 platformPreviewState, onPlatformPreviewRequested, onTitle, feedActive, featuredScopeKey) }
             item(key = "continue") {
@@ -199,6 +204,9 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk,
                         modifier = Modifier.testTag("continue-empty"))
                 }
+            }
+            if (streamingPlatforms != null) item(key = "streaming-platforms") {
+                StreamingPlatformRow(streamingPlatforms, onRequestStreamingPlatforms, onStreamingPlatformSelected)
             }
             HomeShelfKind.entries.forEach { kind ->
                 if (kind in shelfStates || onRequestShelf != null && !snapshot.isDemo) item(key = "shelf:${kind.name}") {
@@ -1000,7 +1008,7 @@ private fun Modifier.catalogPageActions(snapshot: CatalogSnapshot): Modifier {
 }
 
 @Composable
-private fun SkeletonCard(modifier: Modifier = Modifier, ratio: Float = 3f / 4f) {
+internal fun SkeletonCard(modifier: Modifier = Modifier, ratio: Float = 3f / 4f) {
     Box(modifier.aspectRatio(ratio).clip(RoundedCornerShape(15.dp)).background(MojaLossColors.NavigationGlass.copy(alpha = .7f)).semantics { hideFromAccessibility() })
 }
 
@@ -1104,7 +1112,7 @@ private fun ObserveCatalogDemand(snapshot: CatalogSnapshot, interactions: androi
 }
 
 @Composable
-private fun PosterCard(title: MediaTitle, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PosterCard(title: MediaTitle, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interactions = remember { MutableInteractionSource() }
     val motion = LocalMotionPolicy.current
     val metadata = listOfNotNull(title.year?.takeIf { it in 1888..2100 }?.toString(), title.genre.takeIf(String::isNotBlank)).joinToString(" · ")
@@ -1186,7 +1194,7 @@ internal fun supportedGenreSelection(genres: Collection<String>): Boolean = genr
 private fun catalogSortLabel(sort: String) = when (sort) { "Title" -> "Title A–Z"; "Recently added" -> "Recently uploaded"; else -> "Newest releases" }
 
 @Composable
-private fun posterMinimumWidth(base: Dp = 130.dp) = base * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+internal fun posterMinimumWidth(base: Dp = 130.dp) = base * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
 
 internal fun titleMetadata(title: MediaTitle): String = listOfNotNull(
     if (title.kind == MediaKind.SERIES) "Series" else if (title.kind == MediaKind.EPISODE) "Episode" else "Movie",

@@ -1930,7 +1930,7 @@ class JellyfinMediaRepository(
                     id = it.id.takeIf { id -> id != UUID(0, 0) }?.toString())
             },
             // Jellyfin critic/community numbers do not prove Rotten Tomatoes source/scale.
-            ratings = emptyList(), seriesId = item.seriesId?.toString(), seasonNumber = item.parentIndexNumber, episodeNumber = item.indexNumber,
+            ratings = emptyList(), seriesId = item.seriesId?.toString(), seriesTitle = item.seriesName?.trim()?.takeIf { it.isNotEmpty() }, seasonNumber = item.parentIndexNumber, episodeNumber = item.indexNumber,
             confirmedResumeMs = millis(item.userData?.playbackPositionTicks ?: 0), favorite = item.userData?.isFavorite == true, watched = item.userData?.played == true,
             artworkHeaders = SessionHeaders.artwork(connected.api.accessToken),
             localProgress = watchHistory.progress(connected.scope, item.id.toString()))

@@ -92,6 +92,12 @@ class AppViewModel(
     val homeResume = _homeResume.asStateFlow()
     private val _platforms = MutableStateFlow(PlatformCollectionsState())
     val platforms = _platforms.asStateFlow()
+    private val _streamingPlatforms = MutableStateFlow(StreamingPlatformsState())
+    val streamingPlatforms = _streamingPlatforms.asStateFlow()
+    private val _platformTitles = MutableStateFlow(StreamingPlatformTitlesState())
+    val platformTitles = _platformTitles.asStateFlow()
+    private var streamingPlatformsJob: Job? = null
+    private var platformTitlesJob: Job? = null
     private val _platformPreview = MutableStateFlow(PlatformPreviewState())
     val platformPreview = _platformPreview.asStateFlow()
     private var platformVersion = 0L
@@ -578,6 +584,55 @@ class AppViewModel(
             }
         }
     }
+    /** Website platform row; hidden on empty or error (never blocks Home). */
+    fun loadStreamingPlatforms(force: Boolean = false) {
+        val scope = currentScope() ?: return
+        if (streamingPlatformsJob?.isActive == true) return
+        if (!force && _streamingPlatforms.value.status == ContentStatus.READY && _streamingPlatforms.value.platforms.isNotEmpty()) return
+        streamingPlatformsJob = viewModelScope.launch {
+            val result = runCatching { repository.streamingPlatforms(force) }.getOrNull()
+            if (currentScope() != scope) return@launch
+            _streamingPlatforms.value = when (result) {
+                is OperationResult.Success -> StreamingPlatformsState(ContentStatus.READY, result.value)
+                else -> StreamingPlatformsState(ContentStatus.ERROR, _streamingPlatforms.value.platforms)
+            }
+        }
+    }
+
+    /** Page 1 replaces; later pages append. Kind switch restarts paging. */
+    fun loadPlatformTitles(platformId: Long, kind: MediaKind, more: Boolean = false) {
+        val scope = currentScope() ?: return
+        val current = _platformTitles.value
+        val same = current.platformId == platformId && current.kind == kind
+        if (more && (!same || current.nextPage == null || platformTitlesJob?.isActive == true)) return
+        if (!more && same && current.status == ContentStatus.READY && current.titles.isNotEmpty()) return
+        platformTitlesJob?.cancel()
+        val page = if (more) current.nextPage!! else 1
+        _platformTitles.value = if (more) current.copy(loadingMore = true, message = null)
+            else StreamingPlatformTitlesState(platformId, kind, ContentStatus.LOADING)
+        platformTitlesJob = viewModelScope.launch {
+            // Matches can be sparse; keep paging until something visible arrives (bounded).
+            var next: Int? = page
+            var gathered = emptyList<MediaTitle>()
+            var total = current.total
+            var failure: String? = null
+            var pagesRead = 0
+            while (next != null && pagesRead < 4 && gathered.size < 12) {
+                when (val result = repository.streamingPlatformTitles(platformId, kind, next)) {
+                    is OperationResult.Success -> { gathered = gathered + result.value.titles; next = result.value.nextPage; total = result.value.total }
+                    is OperationResult.Failure -> { failure = result.message; break }
+                }
+                pagesRead++
+            }
+            if (currentScope() != scope) return@launch
+            val base = if (more) _platformTitles.value.titles else emptyList()
+            val merged = (base + gathered).distinctBy { it.id }
+            _platformTitles.value = StreamingPlatformTitlesState(platformId, kind,
+                if (failure != null && merged.isEmpty()) ContentStatus.ERROR else ContentStatus.READY,
+                merged, if (failure != null) _platformTitles.value.nextPage ?: next else next, total, false, failure)
+        }
+    }
+
     fun loadPlatforms(force: Boolean = false) {
         val scope = currentScope() ?: return
         if (platformJob?.isActive == true && !force) return

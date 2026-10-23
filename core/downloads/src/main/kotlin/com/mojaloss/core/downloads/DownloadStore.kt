@@ -42,7 +42,7 @@ internal data class StoredDownload(
         put("title", JSONObject().apply {
             put("id", title.id); put("name", title.title); put("kind", title.kind.name)
             put("year", title.year); put("genre", title.genre); put("runtime", title.runtimeMs)
-            put("series", title.seriesId); put("season", title.seasonNumber); put("episode", title.episodeNumber)
+            put("series", title.seriesId); put("seriesName", title.seriesTitle); put("season", title.seasonNumber); put("episode", title.episodeNumber)
         })
     }
     companion object {
@@ -54,7 +54,7 @@ internal data class StoredDownload(
                 title = MediaTitle(id = t.getString("id"), title = t.getString("name"),
                     kind = MediaKind.valueOf(t.getString("kind")), year = t.optionalInt("year"),
                     genre = t.optString("genre"), runtimeMs = t.optLong("runtime"), isPlayable = true,
-                    seriesId = t.optionalString("series"), seasonNumber = t.optionalInt("season"),
+                    seriesId = t.optionalString("series"), seriesTitle = t.optionalString("seriesName"), seasonNumber = t.optionalInt("season"),
                     episodeNumber = t.optionalInt("episode")),
                 url = value.getString("url"), sourceId = value.getString("source"),
                 mimeType = value.optionalString("mime"), expectedBytes = value.optionalLong("bytes"),

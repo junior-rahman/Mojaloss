@@ -33,6 +33,7 @@ class MojaLossApplication : Application(), SingletonImageLoader.Factory, Downloa
     val diagnostics by lazy { SafeDiagnostics(this, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") }
     val repository by lazy { JellyfinMediaRepository(this, appScope, onConnectionDiagnostic = diagnostics::recordConnection,
         clientVersion = BuildConfig.VERSION_NAME) }
+    val connectivity by lazy { com.mojaloss.app.network.ConnectivityMonitor(this) }
     val appUpdater by lazy { AppUpdateManager(this, appScope, owner = AppUpdateManager.DEFAULT_OWNER, repo = AppUpdateManager.DEFAULT_REPO) }
 
     override val offlineDownloads by lazy { OfflineDownloads(this, appScope, repository::downloadAuthorization) }
