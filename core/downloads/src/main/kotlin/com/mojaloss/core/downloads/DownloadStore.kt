@@ -3,6 +3,7 @@ package com.mojaloss.core.downloads
 import com.mojaloss.core.model.DownloadSettings
 import com.mojaloss.core.model.MediaKind
 import com.mojaloss.core.model.MediaTitle
+import com.mojaloss.core.model.DownloadStorageBudget
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -25,6 +26,13 @@ internal data class StoredDownload(
     val userPaused: Boolean = false,
     val problem: String? = null,
 ) {
+    fun isValid(): Boolean = id == DownloadPolicy.id(owner, title.id, sourceId) &&
+        owner == DownloadPolicy.ownerKey(server, account) && account.isNotBlank() &&
+        title.id.isNotBlank() && sourceId.isNotBlank() && title.kind != MediaKind.SERIES &&
+        (expectedBytes == null || expectedBytes > 0) && positionMs >= 0 && addedAt >= 0 &&
+        DownloadPolicy.isSafeOriginal(server, url, title.id) &&
+        fingerprint == DownloadPolicy.fingerprint(url, sourceId, expectedBytes)
+
     fun json() = JSONObject().apply {
         put("id", id); put("owner", owner); put("server", server); put("account", account)
         put("url", url); put("source", sourceId); put("mime", mimeType)
@@ -52,7 +60,7 @@ internal data class StoredDownload(
                 mimeType = value.optionalString("mime"), expectedBytes = value.optionalLong("bytes"),
                 fingerprint = value.getString("fingerprint"), addedAt = value.getLong("added"),
                 validator = value.optionalString("validator"), positionMs = value.optLong("position"),
-                userPaused = value.optBoolean("paused"), problem = value.optionalString("problem"),
+                userPaused = value.optBoolean("paused"), problem = value.optionalString("problem")?.let(DownloadErrors::restored),
             )
         }
     }
@@ -65,7 +73,12 @@ internal class DownloadStore(private val directory: File) {
         if (!file.exists()) return emptyList<StoredDownload>() to DownloadSettings()
         val root = JSONObject(file.readText())
         val rows = root.optJSONArray("downloads") ?: JSONArray()
-        return (0 until rows.length()).map { StoredDownload.read(rows.getJSONObject(it)) } to DownloadSettings(root.optBoolean("wifiOnly", true), root.optLong("storageLimit", DownloadPolicy.QUOTA_BYTES).coerceIn(256L * 1024 * 1024, DownloadPolicy.MAX_QUOTA_BYTES))
+        // One malformed row must not hide unrelated valid offline videos. Invalid identities
+        // are rejected rather than rewritten to a new owner, source or cache key.
+        return (0 until rows.length()).mapNotNull { index ->
+            runCatching { StoredDownload.read(rows.getJSONObject(index)).takeIf(StoredDownload::isValid) }.getOrNull()
+        }.distinctBy(StoredDownload::id) to DownloadSettings(root.optBoolean("wifiOnly", true),
+            DownloadStorageBudget.normalize(root.optLong("storageLimit", DownloadPolicy.QUOTA_BYTES)))
     }
     @Synchronized fun readBlockedOwners(): Set<String> {
         if (!file.exists()) return emptySet()
@@ -75,7 +88,8 @@ internal class DownloadStore(private val directory: File) {
     @Synchronized fun write(rows: Collection<StoredDownload>, settings: DownloadSettings, blockedOwners: Set<String> = emptySet()) {
         check(directory.exists() || directory.mkdirs()) { "Download storage is unavailable" }
         val temp = File(directory, "library.json.partial")
-        val root = JSONObject().put("version", 1).put("wifiOnly", settings.wifiOnly).put("storageLimit", settings.storageLimitBytes)
+        val root = JSONObject().put("version", 1).put("wifiOnly", settings.wifiOnly)
+            .put("storageLimit", DownloadStorageBudget.normalize(settings.storageLimitBytes))
             .put("downloads", JSONArray(rows.map(StoredDownload::json)))
             .put("blockedOwners", JSONArray(blockedOwners.toList()))
         FileOutputStream(temp).use { stream -> stream.write(root.toString().toByteArray()); stream.fd.sync() }

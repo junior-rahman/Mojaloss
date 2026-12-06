@@ -35,6 +35,7 @@ import com.mojaloss.core.model.PlaybackPhase
 import com.mojaloss.core.model.PlaybackSnapshot
 import com.mojaloss.core.ui.MojaLossTheme
 import com.mojaloss.app.BuildConfig
+import com.mojaloss.app.NativeFixtureDrawingRule
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -42,12 +43,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import androidx.test.espresso.Espresso
 
 /** Native window behavior with a local picture: no stream, credentials or live provider. */
 class PlayerFullscreenRegressionTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    val compose = createAndroidComposeRule<ComponentActivity>()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
     @Test fun playbackUsesFullWindowCutoutModeAndRestoresWindowAttributesOnExit() {
         val mounted = mutableStateOf(true)

@@ -6,6 +6,11 @@ import com.mojaloss.core.model.*
 internal fun canRequestDownload(title: MediaTitle, scope: SessionScope?, verified: Boolean): Boolean =
     scope != null && verified && title.id.isNotBlank() && title.kind != MediaKind.SERIES && !title.isUpcoming
 
+/** A stale, wrong-title or wrong-account admission can never be handed to the offline engine. */
+internal fun isAdmittedDownloadSource(requestedId: String, scope: SessionScope, source: DownloadSource): Boolean =
+    source.sessionScope == scope && source.title.id == requestedId &&
+        source.title.kind != MediaKind.SERIES && !source.title.isUpcoming
+
 /** Keep an explicitly requested season bounded, scoped, unique, and forward-only. */
 internal fun validateSeasonDownloadPage(
     seriesId: String, season: SeasonOption, start: Int, seenIds: Set<String>, page: EpisodePage,

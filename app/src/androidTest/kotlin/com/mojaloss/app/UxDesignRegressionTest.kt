@@ -25,11 +25,14 @@ import com.mojaloss.core.ui.motion.MotionPolicy
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 
 /** Compose fixtures only; all artwork is local, with no provider/DNS/transport. */
 class UxDesignRegressionTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
     @Test fun seriesActionSeparatesPendingFailedEmptyAndSeasonRecovery() {
         val season = SeasonOption("season-1", 1, "Season 1")
@@ -166,7 +169,7 @@ class UxDesignRegressionTest {
     @Test fun emptyAndSmallLibrariesKeepExploreReachableWithoutNavigationTabs() {
         val titles = mutableStateOf(listOf(MOVIE)); var explores = 0
         compose.setContent { MojaLossTheme { HomeScreen(CatalogSnapshot(ContentStatus.READY, titles.value), {}, {}, onSeeAll = { explores++ }) } }
-        compose.onNodeWithText("See all").assertDoesNotExist()
+        compose.onNodeWithTag("featured-see-all").assertDoesNotExist()
         val explore = compose.onNodeWithTag("featured-pager").fetchSemanticsNode().config[SemanticsActions.CustomActions]
             .first { it.label == "Explore all new releases" }
         compose.runOnIdle { assertTrue(explore.action()); titles.value = emptyList() }
@@ -210,7 +213,7 @@ class UxDesignRegressionTest {
             CompositionLocalProvider(LocalDensity provides if (expanded.value) Density(.65f, 2f) else physicalDensity,
                 LocalAdaptiveWindowInfo provides if (expanded.value) AdaptiveWindowInfo(widthDp = 738f, heightDp = 1200f) else AdaptiveWindowInfo(widthDp = 320f, heightDp = 510f)) {
                 MojaLossTheme { MojaLossBackdrop(Modifier.fillMaxSize()) {
-                    HomeScreen(CatalogSnapshot(ContentStatus.READY, (1..16).map { MOVIE.copy(id = "visual-$it", title = "Fixture story $it", posterUrl = artwork, backdropUrl = artwork) }), {}, {},
+                    HomeScreen(CatalogSnapshot(ContentStatus.READY, (1..24).map { MOVIE.copy(id = "visual-$it", title = "Fixture story $it", posterUrl = artwork, backdropUrl = artwork) }), {}, {},
                         resumeState = HomeResumeState(ContentStatus.READY, listOf(MOVIE.copy(id = "progress", title = "Saved progress fixture", confirmedResumeMs = 6000, posterUrl = artwork))),
                         platformState = PlatformCollectionsState(ContentStatus.READY, listOf(PlatformCollection("fixture-collection", "Fixture collection"))), onPlatformSelected = {}, onMyList = {})
                 } }
@@ -218,15 +221,15 @@ class UxDesignRegressionTest {
         }
         compose.onNodeWithText("New releases").assertDoesNotExist()
         compose.onNodeWithTag("featured-pager").assertIsDisplayed().assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.StateDescription, "New releases. Featured card 1 of 8"))
+            SemanticsProperties.StateDescription, "New releases. Featured card 1 of 20"))
         captureFixture("Home-compact-illustrative-local-artwork")
         compose.runOnIdle { expanded.value = true }
         compose.onNodeWithContentDescription("My List").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Play Fixture story 1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Details for Fixture story 1").performScrollTo().assertIsDisplayed()
         captureFixture("Home-expanded-density-fixture-200percent-font")
     }
 
-    @Test fun homeShelvesDemandOnlyVisibleActiveRowsAndKeepExplicitServerSourceChoice() {
+    @Test fun homeShelvesDemandOnlyVisibleActiveRowsAndForwardTheAutomaticallyAdmittedSource() {
         val active = mutableStateOf(false)
         val requests = mutableListOf<HomeShelfKind>()
         val choices = mutableListOf<Pair<HomeShelfKind, PlatformCollection>>()
@@ -247,13 +250,18 @@ class UxDesignRegressionTest {
         compose.runOnIdle {
             assertTrue(HomeShelfKind.HINDI_MOVIES in requests)
             assertFalse(HomeShelfKind.INTERNATIONAL_SHOWS in requests)
-            shelves.value = shelves.value + (HomeShelfKind.HINDI_MOVIES to HomeShelfState(ContentStatus.READY, sources = listOf(a, b)))
+            shelves.value = shelves.value + (HomeShelfKind.HINDI_MOVIES to HomeShelfState(ContentStatus.READY,
+                titles = listOf(MOVIE.copy(id = "hindi-fixture", title = "Hindi fixture", year = 2025)),
+                sources = listOf(a, b), selectedSource = b))
         }
-        compose.onNode(hasText("Choose a group") and hasAnyAncestor(hasTestTag("shelf-HINDI_MOVIES"))).performScrollTo().performClick()
+        compose.onNodeWithText("Choose a group").assertDoesNotExist()
+        compose.onNodeWithText("Choose categories").assertDoesNotExist()
+        compose.onNodeWithText(a.name).assertDoesNotExist()
+        compose.onNodeWithText(b.name).assertDoesNotExist()
+        compose.onNodeWithText("Hindi fixture").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertTrue(choices.isEmpty()) }
-        compose.onNodeWithText(b.name).performClick()
         compose.onNode(hasText("See all") and hasAnyAncestor(hasTestTag("shelf-HINDI_MOVIES"))).performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(listOf(HomeShelfKind.HINDI_MOVIES to b), choices); assertEquals(choices, opened) }
+        compose.runOnIdle { assertTrue(choices.isEmpty()); assertEquals(listOf(HomeShelfKind.HINDI_MOVIES to b), opened) }
         compose.onNodeWithText("Discover tonight").assertDoesNotExist()
     }
 
@@ -281,7 +289,7 @@ class UxDesignRegressionTest {
         compose.runOnIdle { assertTrue(action.action()); assertEquals(2, demands) }
     }
 
-    @Test fun fullImagePostersKeepActualTitleYearGenreAtTopAt200PercentFont() {
+    @Test fun fullImagePostersKeepActualTitleYearGenreAtBottomAt200PercentFont() {
         val artwork = localArtwork().toURI().toString()
         val movie = MOVIE.copy(title = "A fixture story", year = 2025, genre = "Drama", posterUrl = artwork)
         val series = SERIES.copy(year = null, genre = "Mystery", posterUrl = artwork)
@@ -297,16 +305,15 @@ class UxDesignRegressionTest {
         val art = compose.onNodeWithTag("poster-artwork-${movie.id}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val caption = compose.onNodeWithTag("poster-caption-${movie.id}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals(4f / 3f, art.height / art.width, .02f)
-        // The tag follows the caption's 10 dp content padding, while its backing
-        // begins at the top of the artwork. Measure that intentional inset.
-        assertEquals(art.top + 10f * densityPx, caption.top, .1f)
-        assertTrue(caption.top < art.top + art.height / 4f)
+        // Captions finish inside the artwork with their own 10 dp bottom padding.
+        assertEquals(art.bottom - 10f * densityPx, caption.bottom, .1f)
+        assertTrue(caption.top > art.top)
         assertTrue(caption.bottom <= art.bottom)
         compose.onNodeWithText("A fixture story").assertIsDisplayed()
         compose.onNodeWithText("2025 · Drama").assertIsDisplayed()
         compose.onNodeWithText("Mystery").assertIsDisplayed()
         compose.onNodeWithContentDescription("Fixture series · Mystery").assertIsDisplayed()
-        captureFixture("Explore-top-caption-3by4-200percent-font-illustrative-fixture")
+        captureFixture("Explore-bottom-caption-3by4-200percent-font-illustrative-fixture")
         compose.onNodeWithContentDescription("A fixture story · 2025 · Drama").performClick()
         compose.runOnIdle { assertEquals(movie.id, opened) }
     }

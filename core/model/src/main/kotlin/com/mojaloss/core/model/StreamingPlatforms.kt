@@ -16,6 +16,9 @@ enum class PlatformBrand(val displayName: String, internal val aliases: Set<Stri
 
 data class PlatformGroup(val brand: PlatformBrand, val targets: List<PlatformCollection>)
 
+fun PlatformGroup.preferredTarget(): PlatformCollection? =
+    targets.firstOrNull { brand.aliases.contains(normalizedPlatformName(it.name)) } ?: targets.firstOrNull()
+
 /**
  * The platform strip accepts only explicit brand names and known branch
  * labels qualify. Every source ID/name is retained, so multiple Movies/Series

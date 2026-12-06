@@ -8,7 +8,11 @@ import kotlin.math.roundToInt
 
 /** Window-only brightness and media-stream volume; called at gesture start/release, never per frame. */
 internal class PlayerDeviceLevels(private val context: Context, private val activity: Activity?) {
-    private val originalBrightness = activity?.window?.attributes?.screenBrightness
+    // A replacement surface can be constructed before the previous surface is
+    // disposed. Capture only when this owner actually writes, after that disposal,
+    // so a prior session's temporary override never becomes the restoration value.
+    private var originalBrightness: Float? = null
+    private var restored = false
     private val audio = context.getSystemService(AudioManager::class.java)
 
     fun brightness(): Float? {
@@ -30,9 +34,10 @@ internal class PlayerDeviceLevels(private val context: Context, private val acti
     }
 
     fun setBrightness(value: Float): Float? {
-        if (!value.isFinite()) return brightness()
+        if (restored || !value.isFinite()) return brightness()
         activity?.window?.let { window ->
             val attributes = window.attributes
+            if (originalBrightness == null) originalBrightness = attributes.screenBrightness
             attributes.screenBrightness = value.coerceIn(.05f, 1f)
             window.attributes = attributes
         }
@@ -54,6 +59,8 @@ internal class PlayerDeviceLevels(private val context: Context, private val acti
     }
 
     fun restoreBrightness() {
+        if (restored) return
+        restored = true
         val saved = originalBrightness ?: return
         activity?.window?.let { window ->
             val attributes = window.attributes

@@ -36,11 +36,14 @@ import com.mojaloss.core.ui.motion.pageTransition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 
 /** Local draw/navigation fixtures only; no remote media, server, downloads or timers. */
 class PageMotionRegressionTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
     @Test fun disabledMotionIsImmediatelyOpaqueAndDoesNotDelayTouch() {
         compose.mainClock.autoAdvance = false

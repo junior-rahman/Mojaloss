@@ -22,6 +22,8 @@ data class ProgressState(
 }
 
 object PlaybackRecoveryPolicy {
+    const val STALL_TIMEOUT_MS = 12_000L
+
     fun shouldOfferRecovery(
         phase: PlaybackPhase,
         playRequested: Boolean,
@@ -31,6 +33,6 @@ object PlaybackRecoveryPolicy {
         stalledForMs: Long
     ) = playRequested && appActive && !restoring && !preparingTracks &&
         phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING) &&
-        stalledForMs >= 12_000
+        stalledForMs >= STALL_TIMEOUT_MS
 }
 

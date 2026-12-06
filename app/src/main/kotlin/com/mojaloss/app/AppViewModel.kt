@@ -25,19 +25,22 @@ class AppViewModel(
     val repository: MediaRepository,
     private val applicationContext: Context,
     private val offlineDownloads: OfflineDownloads? = null,
+    private val playbackOfflineDataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
 ) : ViewModel() {
     val downloadLibrary: StateFlow<DownloadLibrary> = offlineDownloads?.library
         ?: MutableStateFlow(DownloadLibrary(initialized = true, message = "Downloads are unavailable in this preview."))
     private val _downloadPreparing = MutableStateFlow<Set<String>>(emptySet())
     val downloadPreparing = _downloadPreparing.asStateFlow()
-    private val _downloadRequest = MutableStateFlow<DownloadSource?>(null)
-    val downloadRequest = _downloadRequest.asStateFlow()
+    data class DownloadFailure(val title: MediaTitle, val message: String)
+    private val _downloadFailure = MutableStateFlow<DownloadFailure?>(null)
+    val downloadFailure = _downloadFailure.asStateFlow()
+    fun dismissDownloadFailure() { _downloadFailure.value = null }
+    private fun reportDownloadFailure(title: MediaTitle, message: String) {
+        _downloadFailure.value = DownloadFailure(title, message)
+    }
     private val _downloadingSeason = MutableStateFlow<Set<String>>(emptySet())
     val downloadingSeason = _downloadingSeason.asStateFlow()
     private var downloadInitialization: Job? = null
-    private var downloadAdmission: Job? = null
-    private var downloadAdmissionVersion = 0L
-    private var admissionTitleId: String? = null
     private val enqueueJobs = mutableMapOf<String, Job>()
     private val seasonDownloadJobs = mutableMapOf<String, Job>()
     private data class SeasonDownloadProgress(val scope: SessionScope, val season: SeasonOption,
@@ -47,6 +50,16 @@ class AppViewModel(
     private var downloadsVisible = false
     private var activeDownloadId: String? = null
     private var activePlaybackId: String? = null
+    private val _activePlaybackTitle = MutableStateFlow<MediaTitle?>(null)
+    /** The admitted media identity; episodes retain their parent series for inline hosting. */
+    val activePlaybackTitle = _activePlaybackTitle.asStateFlow()
+    private val _episodeNavigation = MutableStateFlow(EpisodeNavigationState())
+    val episodeNavigation = _episodeNavigation.asStateFlow()
+    private var episodeNavigationJob: Job? = null
+    private var playbackReportTail: Job? = null
+    private val playbackReportJobs = mutableSetOf<Job>()
+    private var playbackReportEpoch = 0L
+    private var homeResumeDirty = false
     private val _homeRecentUploads = MutableStateFlow(HomeResumeState())
     val homeRecentUploads = _homeRecentUploads.asStateFlow()
     private var recentUploadsJob: Job? = null
@@ -71,6 +84,17 @@ class AppViewModel(
     val homeResume = _homeResume.asStateFlow()
     private val _platforms = MutableStateFlow(PlatformCollectionsState())
     val platforms = _platforms.asStateFlow()
+    private val _platformPreview = MutableStateFlow(PlatformPreviewState())
+    val platformPreview = _platformPreview.asStateFlow()
+    private var platformVersion = 0L
+    private var platformPreviewJob: Job? = null
+    private var platformPreviewVersion = 0L
+    private var platformPreviewLoadedAt: Long? = null
+    private val _profile = MutableStateFlow(ServerProfileState())
+    val profile = _profile.asStateFlow()
+    private var profileJob: Job? = null
+    private var profileVersion = 0L
+    private var profileLoadedAt: Long? = null
     private val _homeShelves = MutableStateFlow<Map<HomeShelfKind, HomeShelfState>>(emptyMap())
     val homeShelves = _homeShelves.asStateFlow()
     private val shelfJobs = mutableMapOf<HomeShelfKind, Job>()
@@ -138,19 +162,26 @@ class AppViewModel(
                 // Identity is invalidated synchronously; download transport rechecks it on reads.
                 offlineDownloads?.setOwner(current)
                 if (previous != current) {
+                    // Invalidate before release emits terminal cleanup for the old account.
+                    playbackReportEpoch++
+                    playbackReportJobs.toList().forEach { it.cancel() }; playbackReportJobs.clear()
+                    playbackReportTail = null; homeResumeDirty = false
                     cancelDownloadRequests()
                     recentUploadsJob?.cancel(); recentUploadsVersion++; recentUploadsLoadedAt = null
                     _homeRecentUploads.value = HomeResumeState()
-                    detailJobs.values.forEach { it.cancel() }
+                    detailJobs.values.toList().forEach { it.cancel() }
                     detailJobs.clear()
                     detailLoadedAt.clear()
                     detailVisits.clear()
                     knownTitles.clear()
-                    episodeJobs.values.forEach { it.cancel() }; episodeJobs.clear()
-                    seasonJobs.values.forEach { it.cancel() }; seasonJobs.clear()
+                    episodeJobs.values.toList().forEach { it.cancel() }; episodeJobs.clear()
+                    seasonJobs.values.toList().forEach { it.cancel() }; seasonJobs.clear()
                     episodeCursors.clear(); seasonCursors.clear(); episodeVersions.clear(); failedSeasonAppends.clear()
                     resumeJob?.cancel(); resumeVersion++
-                    platformJob?.cancel(); genreJob?.cancel(); genreVersion++
+                    platformJob?.cancel(); platformVersion++
+                    platformPreviewJob?.cancel(); platformPreviewVersion++; platformPreviewLoadedAt = null
+                    profileJob?.cancel(); profileVersion++; profileLoadedAt = null
+                    genreJob?.cancel(); genreVersion++
                     refreshDemand?.cancel()
                     catalogSelection?.cancel()
                     catalogSelection = null
@@ -164,10 +195,12 @@ class AppViewModel(
                     _episodeSections.value = emptyMap()
                     _homeResume.value = HomeResumeState()
                     _platforms.value = PlatformCollectionsState()
+                    _platformPreview.value = PlatformPreviewState()
+                    _profile.value = ServerProfileState()
                     cancelHomeShelfRequests()
                     _homeShelves.value = emptyMap()
                     shelfCursors.clear(); shelfLoadedAt.clear(); failedShelfAppends.clear()
-                    seriesStartJobs.values.forEach { it.cancel() }; seriesStartJobs.clear()
+                    seriesStartJobs.values.toList().forEach { it.cancel() }; seriesStartJobs.clear()
                     seriesStartVersions.clear(); seriesStartLoadedAt.clear(); manualSeriesSeasons.clear()
                     _seriesStarts.value = emptyMap()
                     _genres.value = GenreOptionsState()
@@ -247,6 +280,7 @@ class AppViewModel(
     fun setFavorite(id: String, desired: Boolean) {
         if (repository.catalog.value.isDemo) { postNotice("Sample preview does not change your account."); return }
         if (!repository.catalog.value.canUseLibrary) return
+        if (repository.favorites.value[id]?.pending == true) return
         val initialScope = (repository.session.value as? SessionState.Connected)?.scope ?: return
         val sequence = ++favoriteSequenceCounter
         favoriteSequences[id] = sequence
@@ -282,36 +316,46 @@ class AppViewModel(
             return
         }
         // Release the previous session before negotiating another stream for the same item.
-        _player.value?.release()
-        _player.value = null
+        releaseCurrentPlayer()
+        _activePlaybackTitle.value = null
         activeDownloadId = null; activePlaybackId = id
+        val reportsBeforePreparation = playbackReportTail
         val operation = ++playbackGeneration
         _preparing.value = true
         _preparingTitleId.value = id
         preparation = viewModelScope.launch {
             try {
+                // In particular, a same-title replay must not race the previous Stop/read-back.
+                reportsBeforePreparation?.join()
+                ensureActive()
+                if (operation != playbackGeneration || currentScope() != initialScope) return@launch
                 when (val result = repository.preparePlayback(id, fromStart)) {
                     is OperationResult.Success -> {
                         if (operation != playbackGeneration || initialScope !=
                             (repository.session.value as? SessionState.Connected)?.scope) return@launch
-                        val controller = Media3MainPlayerController(applicationContext, viewModelScope) { observation ->
-                            viewModelScope.launch {
-                                repository.reportPlayback(observation)
-                                if (currentScope() == observation.scope) repository.confirmedProgress(observation.mediaId)
-                                    ?.let { updateConfirmedProgress(observation.mediaId, it) }
-                            }
+                        if (result.value.sessionScope != initialScope || result.value.title.id != id ||
+                            result.value.title.kind == MediaKind.SERIES) {
+                            postNotice("This account changed. Reopen the title to play it.")
+                            return@launch
                         }
-                        val preferences = repository.preferences.value
-                        controller.exoPlayer.trackSelectionParameters = controller.exoPlayer.trackSelectionParameters.buildUpon()
-                            .setPreferredAudioLanguage(languageTag(preferences.audioLanguage))
-                            .setPreferredTextLanguage(languageTag(preferences.subtitleLanguage))
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, preferences.subtitleLanguage == "Off")
-                            .build()
+                        val controller = Media3MainPlayerController(applicationContext, viewModelScope,
+                            offlineDataSourceFactory = playbackOfflineDataSourceFactory,
+                            onObservation = ::reportPlaybackObservation)
+                        applySavedPlaybackPreferences(controller)
                         _player.value = controller
+                        _activePlaybackTitle.value = result.value.title
                         controller.setAppActive(appActive)
                         controller.prepare(result.value, autoPlay = appActive)
+                        loadEpisodeNavigation(result.value.title)
                     }
-                    is OperationResult.Failure -> postNotice(result.message)
+                    is OperationResult.Failure -> if (operation == playbackGeneration && currentScope() == initialScope)
+                        postNotice(result.message)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (operation == playbackGeneration && currentScope() == initialScope) {
+                    releaseCurrentPlayer(); _activePlaybackTitle.value = null
+                    postNotice("Could not prepare this video. Reopen the title and try again.")
                 }
             } finally { if (operation == playbackGeneration) { _preparing.value = false; _preparingTitleId.value = null } }
         }
@@ -324,10 +368,72 @@ class AppViewModel(
         _preparingTitleId.value = null
     }
     fun closePlayer() {
+        episodeNavigationJob?.cancel()
+        _episodeNavigation.value = EpisodeNavigationState()
         cancelPreparation()
-        _player.value?.release()
-        _player.value = null
+        releaseCurrentPlayer()
+        _activePlaybackTitle.value = null
         activeDownloadId = null; activePlaybackId = null
+    }
+
+    private fun releaseCurrentPlayer() {
+        val outgoing = _player.value
+        // Revoke ownership before release emits progress and triggers other observers.
+        _player.value = null
+        outgoing?.release()
+    }
+
+    fun pausePlayerIfHidden(expected: Media3MainPlayerController, hostId: String?) {
+        // UI collects player/title separately. Ignore a stale effect during episode replacement.
+        if (_player.value !== expected) return
+        val media = _activePlaybackTitle.value ?: return
+        if (hostId != media.id && hostId != media.seriesId) expected.pause()
+    }
+
+    /**
+     * Capture the predecessor before launching: independent callback launches can otherwise
+     * send Stop before Progress and let Home cache an answer before final read-back completes.
+     * The repository owns service admission, report payloads and confirmed Resume membership.
+     */
+    internal fun reportPlaybackObservation(observation: PlaybackObservation) {
+        if ((repository.session.value as? SessionState.Connected)?.scope != observation.scope) return
+        val epoch = playbackReportEpoch
+        val predecessor = playbackReportTail
+        lateinit var request: Job
+        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                predecessor?.join()
+                ensureActive()
+                if (epoch != playbackReportEpoch || connectedScope() != observation.scope) return@launch
+                val completed = withTimeoutOrNull(PLAYBACK_REPORT_TIMEOUT_MS) {
+                    repository.reportPlayback(observation)
+                    true
+                } ?: false
+                if (!request.isActive || epoch != playbackReportEpoch || connectedScope() != observation.scope) return@launch
+                if (!completed) postNotice("Playback progress could not be confirmed. Reconnect and refresh Continue Watching.")
+                if (completed && observation.observed) {
+                    val local = repository.localProgress(observation.mediaId)
+                    updateConfirmedProgress(observation.mediaId, repository.confirmedProgress(observation.mediaId), local)
+                }
+                if (observation.observed && (observation.stopped || observation.ended)) invalidateHomeResume()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (epoch == playbackReportEpoch && connectedScope() == observation.scope) {
+                    postNotice("Playback progress could not be confirmed. Reconnect and refresh Continue Watching.")
+                    if (observation.observed && (observation.stopped || observation.ended)) invalidateHomeResume()
+                }
+            } finally { playbackReportJobs.remove(request) }
+        }
+        playbackReportTail = request
+        playbackReportJobs += request
+        request.start()
+    }
+
+    private fun invalidateHomeResume() {
+        resumeVersion++
+        resumeJob?.cancel()
+        homeResumeDirty = true
+        if (homeFeedActive) loadHomeResume(resumeKind, force = true)
     }
     fun undoRemoval(noticeId: Long? = null) {
         if (noticeId != null && _notice.value?.id != noticeId) return
@@ -380,6 +486,7 @@ class AppViewModel(
         is SessionState.Restoring -> session.scope
         else -> null
     }
+    private fun connectedScope(): SessionScope? = (repository.session.value as? SessionState.Connected)?.scope
     fun rememberTitle(title: MediaTitle) {
         knownTitles.remove(title.id); knownTitles[title.id] = title
         while (knownTitles.size > 64) knownTitles.remove(knownTitles.keys.first())
@@ -389,6 +496,7 @@ class AppViewModel(
         ?: repository.catalog.value.titles.firstOrNull { it.id == id }
         ?: _homeResume.value.titles.firstOrNull { it.id == id }
         ?: _homeRecentUploads.value.titles.firstOrNull { it.id == id }
+        ?: _platformPreview.value.titles.firstOrNull { it.id == id }
         ?: _homeShelves.value.values.firstNotNullOfOrNull { state -> state.titles.firstOrNull { it.id == id } }
         ?: _episodes.value.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == id } }
         ?: knownTitles[id]
@@ -422,38 +530,134 @@ class AppViewModel(
     fun loadHomeResume(kind: MediaKind? = null, force: Boolean = false) {
         val scope = currentScope() ?: return
         val verified = repository.session.value is SessionState.Connected
-        if (resumeJob?.isActive == true && resumeKind == kind && resumeVerified == verified && !force) return
+        val refresh = force || homeResumeDirty
+        if (resumeJob?.isActive == true && resumeKind == kind && resumeVerified == verified && !refresh) return
         val retained = if (resumeKind == kind) _homeResume.value.titles else emptyList()
         resumeJob?.cancel(); resumeKind = kind; resumeVerified = verified
         val operation = ++resumeVersion
+        val reportsBeforeResume = playbackReportTail
         _homeResume.value = HomeResumeState(ContentStatus.LOADING, retained, isRefreshing = retained.isNotEmpty())
         resumeJob = viewModelScope.launch {
-            val result = repository.homeResume(kind, force)
-            if (currentScope() != scope || operation != resumeVersion) return@launch
-            _homeResume.value = when (result) {
-                is OperationResult.Success -> HomeResumeState(
-                    if (repository.session.value is SessionState.Connected) ContentStatus.READY else ContentStatus.OFFLINE,
-                    result.value, if (repository.session.value is SessionState.Connected) null else "Saved progress · reconnect to update")
-                is OperationResult.Failure -> HomeResumeState(ContentStatus.ERROR, retained, result.message)
+            try {
+                reportsBeforeResume?.join()
+                ensureActive()
+                if (currentScope() != scope || operation != resumeVersion) return@launch
+                val result = repository.homeResume(kind, refresh)
+                if (currentScope() != scope || operation != resumeVersion) return@launch
+                _homeResume.value = when (result) {
+                    is OperationResult.Success -> {
+                        homeResumeDirty = false
+                        HomeResumeState(
+                            if (repository.session.value is SessionState.Connected) ContentStatus.READY else ContentStatus.OFFLINE,
+                            result.value, if (repository.session.value is SessionState.Connected) null else "Saved progress · reconnect to update")
+                    }
+                    is OperationResult.Failure -> HomeResumeState(ContentStatus.ERROR, retained, result.message)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (currentScope() == scope && operation == resumeVersion)
+                    _homeResume.value = HomeResumeState(ContentStatus.ERROR, retained, "Continue Watching could not refresh. Try again.")
             }
         }
     }
     fun loadPlatforms(force: Boolean = false) {
         val scope = currentScope() ?: return
-        if (platformJob?.isActive == true) return
-        platformJob = viewModelScope.launch {
+        if (platformJob?.isActive == true && !force) return
+        platformJob?.cancel()
+        val operation = ++platformVersion
+        lateinit var request: Job
+        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
             _platforms.value = _platforms.value.copy(status = ContentStatus.LOADING, message = null)
             val result = repository.platformCollections(force)
-            if (currentScope() != scope) return@launch
+            if (!request.isActive || currentScope() != scope || operation != platformVersion) return@launch
             _platforms.value = when (result) {
-                is OperationResult.Success -> PlatformCollectionsState(ContentStatus.READY, result.value)
+                is OperationResult.Success -> {
+                    if (_platformPreview.value.sourceId?.let { id -> result.value.none { it.id == id } } == true) {
+                        platformPreviewJob?.cancel(); platformPreviewVersion++; platformPreviewLoadedAt = null
+                        _platformPreview.value = PlatformPreviewState()
+                    }
+                    PlatformCollectionsState(ContentStatus.READY, result.value)
+                }
                 is OperationResult.Failure -> _platforms.value.copy(status = ContentStatus.ERROR, message = result.message)
             }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (request.isActive && currentScope() == scope && operation == platformVersion)
+                    _platforms.value = _platforms.value.copy(status = ContentStatus.ERROR,
+                        message = "Platforms could not load. Try again.")
+            } finally { if (platformJob === request) platformJob = null }
         }
+        platformJob = request; request.start()
+    }
+
+    fun loadPlatformPreview(sourceId: String, force: Boolean = false) {
+        val scope = currentScope() ?: return
+        // A display label or arbitrary route ID never grants a collection request.
+        if (sourceId.isBlank() || _platforms.value.collections.none { it.id == sourceId }) return
+        val previous = _platformPreview.value
+        if (!force && previous.sourceId == sourceId && platformPreviewJob?.isActive == true) return
+        if (!force && previous.sourceId == sourceId && previous.status == ContentStatus.READY &&
+            platformPreviewLoadedAt?.let { System.currentTimeMillis() - it in 0 until HOME_SHELF_TTL_MS } == true) return
+        platformPreviewJob?.cancel()
+        val operation = ++platformPreviewVersion
+        val retained = previous.titles.takeIf { previous.sourceId == sourceId }.orEmpty()
+        _platformPreview.value = PlatformPreviewState(sourceId, ContentStatus.LOADING, retained)
+        lateinit var request: Job
+        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = repository.platformTitles(sourceId, force)
+                if (!request.isActive || operation != platformPreviewVersion || currentScope() != scope) return@launch
+                _platformPreview.value = when (result) {
+                    is OperationResult.Success -> {
+                        platformPreviewLoadedAt = System.currentTimeMillis()
+                        PlatformPreviewState(sourceId, ContentStatus.READY, result.value.take(12))
+                    }
+                    is OperationResult.Failure -> PlatformPreviewState(sourceId, ContentStatus.ERROR, retained, result.message)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (request.isActive && operation == platformPreviewVersion && currentScope() == scope)
+                    _platformPreview.value = PlatformPreviewState(sourceId, ContentStatus.ERROR, retained,
+                        "This platform could not load. Try again.")
+            } finally { if (platformPreviewJob === request) platformPreviewJob = null }
+        }
+        platformPreviewJob = request; request.start()
+    }
+
+    fun loadProfile(force: Boolean = false) {
+        val scope = (repository.session.value as? SessionState.Connected)?.scope ?: return
+        if (profileJob?.isActive == true && !force) return
+        if (!force && _profile.value.status == ContentStatus.READY &&
+            profileLoadedAt?.let { System.currentTimeMillis() - it in 0 until PROFILE_TTL_MS } == true) return
+        profileJob?.cancel()
+        val operation = ++profileVersion
+        val retained = _profile.value.profile
+        _profile.value = ServerProfileState(ContentStatus.LOADING, retained, isRefreshing = retained != null)
+        lateinit var request: Job
+        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = repository.serverProfile(force)
+                if (!request.isActive || operation != profileVersion || connectedScope() != scope) return@launch
+                _profile.value = when (result) {
+                    is OperationResult.Success -> if (result.value.accountId == scope.accountId) {
+                        profileLoadedAt = System.currentTimeMillis()
+                        ServerProfileState(ContentStatus.READY, result.value)
+                    } else ServerProfileState(ContentStatus.ERROR, message = "Profile information belongs to another account. Refresh to try again.")
+                    is OperationResult.Failure -> ServerProfileState(ContentStatus.ERROR, retained, result.message)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (request.isActive && operation == profileVersion && connectedScope() == scope)
+                    _profile.value = ServerProfileState(ContentStatus.ERROR, retained, "Profile information could not load. Try again.")
+            } finally { if (profileJob === request) profileJob = null }
+        }
+        profileJob = request; request.start()
     }
     fun setHomeFeedActive(active: Boolean) {
         if (homeFeedActive == active) return
         homeFeedActive = active
+        if (active && homeResumeDirty) loadHomeResume(resumeKind, force = true)
         if (!active) {
             cancelHomeShelfRequests()
             recentUploadsJob?.cancel(); recentUploadsVersion++
@@ -462,7 +666,7 @@ class AppViewModel(
         }
     }
     private fun cancelHomeShelfRequests() {
-        shelfJobs.forEach { (kind, job) ->
+        shelfJobs.toList().forEach { (kind, job) ->
             shelfVersions[kind] = (shelfVersions[kind] ?: 0L) + 1
             job.cancel()
         }
@@ -614,13 +818,16 @@ class AppViewModel(
         rememberTitle(known)
         return true
     }
-    private fun updateConfirmedProgress(id: String, positionMs: Long) {
-        if (positionMs < 0) return
-        fun updated(title: MediaTitle) = if (title.id == id) title.copy(confirmedResumeMs = positionMs) else title
+    private fun updateConfirmedProgress(id: String, positionMs: Long?, local: LocalPlaybackProgress? = null) {
+        if (positionMs != null && positionMs < 0) return
+        fun updated(title: MediaTitle) = if (title.id == id) title.copy(
+            confirmedResumeMs = positionMs ?: title.confirmedResumeMs,
+            watched = repository.confirmedWatched(id) ?: title.watched, localProgress = local) else title
         knownTitles[id]?.let { knownTitles[id] = updated(it) }
         _details.value = _details.value.mapValues { (_, title) -> updated(title) }
         _homeResume.value = _homeResume.value.copy(titles = _homeResume.value.titles.map(::updated))
         _homeRecentUploads.value = _homeRecentUploads.value.copy(titles = _homeRecentUploads.value.titles.map(::updated))
+        _platformPreview.value = _platformPreview.value.copy(titles = _platformPreview.value.titles.map(::updated))
         _homeShelves.value = _homeShelves.value.mapValues { (_, state) -> state.copy(titles = state.titles.map(::updated)) }
         _episodes.value = _episodes.value.mapValues { (_, titles) -> titles.map(::updated) }
         _episodeSections.value = _episodeSections.value.mapValues { (_, state) -> state.copy(titles = state.titles.map(::updated)) }
@@ -761,7 +968,7 @@ class AppViewModel(
         downloadInitialization = viewModelScope.launch {
             try { engine.initialize() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { postNotice("Downloads could not open. Free some space and try again.") }
+            catch (_: Exception) { postNotice("Downloads could not open. Retry from Downloads; if it continues, reopen the app.") }
         }
     }
     fun setDownloadsVisible(visible: Boolean) {
@@ -780,61 +987,42 @@ class AppViewModel(
         if (!canRequestDownload(title, scope, repository.catalog.value.canUseLibrary)) {
             postNotice(if (title.kind == MediaKind.SERIES) "Choose an episode to download." else "Connect to download this title."); return
         }
-        if (engine.library.value.items.any { it.title.id == title.id }) { postNotice("Open Downloads to manage this title."); return }
-        if (admissionTitleId == title.id && downloadAdmission?.isActive == true) return
-        dismissDownloadRequest()
-        val operation = ++downloadAdmissionVersion
-        admissionTitleId = title.id
+        if (engine.library.value.items.any { it.title.id == title.id && scope != null &&
+                it.ownerKey == downloadOwnerKey(scope) }) { postNotice("Open Downloads to manage this title."); return }
+        if (enqueueJobs[title.id]?.isActive == true || title.id in _downloadPreparing.value) return
+        _downloadFailure.value = null
         _downloadPreparing.value += title.id
-        downloadAdmission = viewModelScope.launch {
-            try {
-                val result = repository.prepareDownload(title.id)
-                if (operation != downloadAdmissionVersion || currentScope() != scope) return@launch
-                when (result) {
-                    is OperationResult.Success -> if (result.value.sessionScope == scope && result.value.title.kind != MediaKind.SERIES)
-                        _downloadRequest.value = result.value
-                    else postNotice("This account changed. Reopen the title to download it.")
-                    is OperationResult.Failure -> postNotice(result.message)
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (operation == downloadAdmissionVersion) postNotice("Could not prepare this download. Try again when connected.") }
-            finally { if (operation == downloadAdmissionVersion) {
-                _downloadPreparing.value -= title.id; admissionTitleId = null
-            } }
-        }
-    }
-    fun dismissDownloadRequest() {
-        downloadAdmissionVersion++
-        downloadAdmission?.cancel(); downloadAdmission = null
-        admissionTitleId?.let { _downloadPreparing.value -= it }; admissionTitleId = null
-        _downloadRequest.value = null
-    }
-    fun confirmDownload() {
-        val engine = offlineDownloads ?: return
-        val source = _downloadRequest.value ?: return
-        _downloadRequest.value = null
-        val scope = (repository.session.value as? SessionState.Connected)?.scope
-        if (scope != source.sessionScope || !repository.catalog.value.canUseLibrary) {
-            postNotice("Connect to this account before downloading."); return
-        }
-        if (enqueueJobs[source.title.id]?.isActive == true) return
-        _downloadPreparing.value += source.title.id
         lateinit var request: Job
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = engine.enqueue(source)
-                if (!request.isActive || currentScope() != scope) return@launch
+                val result = repository.prepareDownload(title.id)
+                if (!request.isActive || enqueueJobs[title.id] !== request || currentScope() != scope) return@launch
                 when (result) {
-                    is OperationResult.Success -> postNotice("Added to Downloads")
-                    is OperationResult.Failure -> postNotice(result.message)
+                    is OperationResult.Success -> {
+                        val source = result.value
+                        if (scope == null || !isAdmittedDownloadSource(title.id, scope, source) ||
+                            !repository.catalog.value.canUseLibrary) {
+                            reportDownloadFailure(title, "This account or title changed. Reopen the title to download it.")
+                            return@launch
+                        }
+                        // The user's saved download settings apply directly; admission is not a second confirmation.
+                        val queued = engine.enqueue(source)
+                        if (!request.isActive || enqueueJobs[title.id] !== request || currentScope() != scope) return@launch
+                        when (queued) {
+                            is OperationResult.Success -> postNotice("Added to Downloads")
+                            is OperationResult.Failure -> reportDownloadFailure(title, queued.message)
+                        }
+                    }
+                    is OperationResult.Failure -> reportDownloadFailure(title, result.message)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (currentScope() == scope) postNotice("Could not start the download. Check storage and try again.") }
-            finally { if (enqueueJobs[source.title.id] === request) {
-                enqueueJobs.remove(source.title.id); _downloadPreparing.value -= source.title.id
+            catch (_: Exception) { if (request.isActive && currentScope() == scope)
+                reportDownloadFailure(title, "Could not start this download. Retry from Downloads or reopen this title.") }
+            finally { if (enqueueJobs[title.id] === request) {
+                enqueueJobs.remove(title.id); _downloadPreparing.value -= title.id
             } }
         }
-        enqueueJobs[source.title.id] = request; request.start()
+        enqueueJobs[title.id] = request; request.start()
     }
 
     /** A deliberate season action queues bounded pages, with one transfer at a time in Media3. */
@@ -863,7 +1051,9 @@ class AppViewModel(
                             progress.complete = true
                             postNotice("This season action covers the first 100 episodes. Download any remaining episodes individually."); break
                         }
-                        val page = when (val result = repository.episodePage(seriesId, season, progress.nextStart)) {
+                        val result = repository.episodePage(seriesId, season, progress.nextStart)
+                        if (!request.isActive || currentScope() != scope) return@launch
+                        val page = when (result) {
                             is OperationResult.Success -> result.value
                             is OperationResult.Failure -> { postNotice(result.message); return@launch }
                         }
@@ -883,14 +1073,32 @@ class AppViewModel(
                         if (currentScope() != scope) return@launch
                         val title = progress.pending.first()
                         if (engine.library.value.items.none { it.title.id == title.id }) {
-                            val source = when (val admitted = repository.prepareDownload(title.id)) {
-                                is OperationResult.Success -> admitted.value
-                                is OperationResult.Failure -> { postNotice(admitted.message); return@launch }
+                            // A direct title action may already be admitting this episode.
+                            enqueueJobs[title.id]?.join()
+                            ensureActive()
+                            if (currentScope() != scope) return@launch
+                            if (engine.library.value.items.any { it.title.id == title.id }) {
+                                progress.pending = progress.pending.drop(1)
+                                continue
                             }
-                            if (!request.isActive || currentScope() != scope || source.sessionScope != scope) return@launch
-                            when (val queued = engine.enqueue(source)) {
-                                is OperationResult.Success -> newlyQueued++
-                                is OperationResult.Failure -> { postNotice(queued.message); return@launch }
+                            _downloadPreparing.value += title.id
+                            try {
+                                val admitted = repository.prepareDownload(title.id)
+                                if (!request.isActive || currentScope() != scope) return@launch
+                                val source = when (admitted) {
+                                    is OperationResult.Success -> admitted.value
+                                    is OperationResult.Failure -> { postNotice(admitted.message); return@launch }
+                                }
+                                if (!isAdmittedDownloadSource(title.id, scope, source)) return@launch
+                                val queued = engine.enqueue(source)
+                                if (!request.isActive || currentScope() != scope) return@launch
+                                when (queued) {
+                                    is OperationResult.Success -> newlyQueued++
+                                    is OperationResult.Failure -> { postNotice(queued.message); return@launch }
+                                }
+                            } finally {
+                                if (currentScope() == scope && enqueueJobs[title.id]?.isActive != true)
+                                    _downloadPreparing.value -= title.id
                             }
                         }
                         progress.pending = progress.pending.drop(1)
@@ -918,9 +1126,9 @@ class AppViewModel(
         seasonDownloadJobs[key] = request; request.start()
     }
     private fun cancelDownloadRequests() {
-        dismissDownloadRequest()
-        enqueueJobs.values.forEach { it.cancel() }; enqueueJobs.clear()
-        seasonDownloadJobs.values.forEach { it.cancel() }; seasonDownloadJobs.clear()
+        _downloadFailure.value = null
+        enqueueJobs.values.toList().forEach { it.cancel() }; enqueueJobs.clear()
+        seasonDownloadJobs.values.toList().forEach { it.cancel() }; seasonDownloadJobs.clear()
         seasonDownloadProgress.clear(); _downloadingSeason.value = emptySet(); _downloadPreparing.value = emptySet()
     }
 
@@ -930,7 +1138,8 @@ class AppViewModel(
         if (_preparing.value) return
         val item = engine.library.value.items.firstOrNull { it.id == id && it.ready && it.ownerKey == downloadOwnerKey(scope) }
             ?: run { postNotice("Finish downloading this title before watching offline."); return }
-        _player.value?.release(); _player.value = null
+        releaseCurrentPlayer()
+        _activePlaybackTitle.value = null
         activeDownloadId = id; activePlaybackId = item.title.id
         val operation = ++playbackGeneration
         _preparing.value = true; _preparingTitleId.value = item.title.id
@@ -941,10 +1150,12 @@ class AppViewModel(
                         if (operation != playbackGeneration || currentScope() != scope) return@launch
                         val controller = Media3MainPlayerController(applicationContext, viewModelScope,
                             offlineDataSourceFactory = engine.cacheOnlyDataSourceFactory()) { observation -> engine.recordObservation(id, observation) }
+                        applySavedPlaybackPreferences(controller)
                         _player.value = controller
                         controller.setAppActive(appActive)
                         val descriptor = if (fromStart) result.value.copy(resumeMs = 0,
                             title = result.value.title.copy(confirmedResumeMs = 0)) else result.value
+                        _activePlaybackTitle.value = descriptor.title
                         controller.prepare(descriptor, autoPlay = appActive)
                     }
                     is OperationResult.Failure -> if (operation == playbackGeneration) postNotice(result.message)
@@ -954,6 +1165,46 @@ class AppViewModel(
             finally { if (operation == playbackGeneration) { _preparing.value = false; _preparingTitleId.value = null } }
         }
     }
+    fun loadEpisodeNavigation(title: MediaTitle? = _activePlaybackTitle.value) {
+        episodeNavigationJob?.cancel()
+        _episodeNavigation.value = EpisodeNavigationState(currentId = title?.id?.takeIf { title.kind == MediaKind.EPISODE })
+        if (title?.kind != MediaKind.EPISODE || title.seriesId == null || activeDownloadId != null) return
+        val scope = connectedScope() ?: return
+        _episodeNavigation.value = EpisodeNavigationState(currentId = title.id, loading = true)
+        episodeNavigationJob = viewModelScope.launch {
+            try {
+                val result = repository.episodeNeighbours(title)
+                if (connectedScope() != scope || _activePlaybackTitle.value?.id != title.id) return@launch
+                _episodeNavigation.value = when (result) {
+                    is OperationResult.Success -> EpisodeNavigationState(title.id,
+                        result.value.previous?.takeIf { it.seriesId == title.seriesId && it.kind == MediaKind.EPISODE },
+                        result.value.next?.takeIf { it.seriesId == title.seriesId && it.kind == MediaKind.EPISODE })
+                    is OperationResult.Failure -> EpisodeNavigationState(title.id, message = result.message)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (connectedScope() == scope && _activePlaybackTitle.value?.id == title.id)
+                    _episodeNavigation.value = EpisodeNavigationState(title.id, message = "Could not load adjacent episodes. Retry.")
+            }
+        }
+    }
+
+    fun playAdjacentEpisode(next: Boolean, expectedMediaId: String? = null) {
+        val active = _activePlaybackTitle.value ?: return
+        if (expectedMediaId != null && active.id != expectedMediaId) return
+        val navigation = _episodeNavigation.value.takeIf { it.currentId == active.id } ?: return
+        val target = (if (next) navigation.next else navigation.previous)?.takeIf { it.isPlayable } ?: return
+        if (_preparing.value || target.seriesId != active.seriesId) return
+        rememberTitle(target)
+        target.seriesId?.let { series ->
+            _seriesStarts.value = _seriesStarts.value + (series to SeriesStartState(ContentStatus.READY, target))
+            _episodeSections.value[series]?.seasons?.firstOrNull { it.number == target.seasonNumber }
+                ?.let { selectSeason(series, it) }
+        }
+        // play releases the old controller and waits for its final progress report before preparing.
+        play(target.id)
+    }
+
     fun replayActive() {
         val download = activeDownloadId
         if (download != null) playDownload(download, fromStart = true)
@@ -989,6 +1240,15 @@ class AppViewModel(
     }
     override fun onCleared() { _player.value?.release() }
 
+    private fun applySavedPlaybackPreferences(controller: Media3MainPlayerController) {
+        val preferences = repository.preferences.value
+        controller.exoPlayer.trackSelectionParameters = controller.exoPlayer.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage(languageTag(preferences.audioLanguage))
+            .setPreferredTextLanguage(languageTag(preferences.subtitleLanguage))
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, preferences.subtitleLanguage == "Off")
+            .build()
+    }
+
     private fun languageTag(label: String): String? = when (label) {
         "English" -> "en"
         "Bengali" -> "bn"
@@ -1004,6 +1264,8 @@ class AppViewModel(
         const val HOME_SHELF_PAGE_SIZE = 12
         const val MAX_HOME_SHELF_CARDS = 72
         const val SERIES_START_TTL_MS = 60_000L
+        const val PROFILE_TTL_MS = 60_000L
+        const val PLAYBACK_REPORT_TIMEOUT_MS = 15_000L
     }
 }
 

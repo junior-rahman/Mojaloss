@@ -49,6 +49,7 @@ internal data class CachedCatalogTitle(
     val episodeNumber: Int? = null,
     val confirmedResumeMs: Long = 0,
     val favorite: Boolean = false,
+    val watched: Boolean = false,
 )
 
 /**
@@ -145,7 +146,7 @@ internal class CatalogCacheStorage(context: Context) {
         val groups = files.groupBy { it.name.removeSuffix(".bak").removeSuffix(".new") }
         var count = groups.size
         var bytes = files.sumOf { it.length() }
-        val homeNames = setOf(queryFile("home-v1").baseFile.name, queryFile("home-v2-recent").baseFile.name)
+        val homeNames = setOf(queryFile("home-v1").baseFile.name, queryFile("home-v2-recent").baseFile.name, queryFile(ObservedWatchStore.QUERY).baseFile.name)
         groups.entries.filter { it.key !in homeNames && it.key != savedName }
             .sortedBy { entry -> entry.value.maxOf { it.lastModified() } }
             .forEach { (name, entries) ->
@@ -231,7 +232,7 @@ internal class CatalogCacheStorage(context: Context) {
                     .put("playable", title.isPlayable).put("upcoming", title.isUpcoming)
                     .putNullable("posterTag", title.posterTag).putNullable("backdropTag", title.backdropTag)
                     .putNullable("seriesId", title.seriesId).putNullable("season", title.seasonNumber)
-                    .putNullable("episode", title.episodeNumber).put("resumeMs", title.confirmedResumeMs)
+                    .putNullable("episode", title.episodeNumber).put("resumeMs", title.confirmedResumeMs).put("watched", title.watched)
                     .put("favorite", title.favorite))
             }
         })
@@ -254,7 +255,7 @@ internal class CatalogCacheStorage(context: Context) {
                     isPlayable = item.requiredBoolean("playable"), isUpcoming = item.requiredBoolean("upcoming"),
                     posterTag = item.nullableString("posterTag"), backdropTag = item.nullableString("backdropTag"),
                     seriesId = item.nullableString("seriesId"), seasonNumber = item.nullableInt("season"),
-                    episodeNumber = item.nullableInt("episode"), confirmedResumeMs = item.requiredLong("resumeMs"),
+                    episodeNumber = item.nullableInt("episode"), confirmedResumeMs = item.requiredLong("resumeMs"), watched = item.optBoolean("watched", false),
                     favorite = item.requiredBoolean("favorite"))
             },
         )

@@ -21,7 +21,14 @@ data class DownloadItem(val id: String, val ownerKey: String, val title: MediaTi
     val progress: Float? get() = totalBytes?.takeIf { it > 0 }?.let {
         (bytesDownloaded.toDouble() / it).coerceIn(0.0, 1.0).toFloat() }
 }
-data class DownloadSettings(val wifiOnly: Boolean = true, val storageLimitBytes: Long = 5L * 1024 * 1024 * 1024)
+object DownloadStorageBudget {
+    const val GIB: Long = 1024L * 1024 * 1024
+    const val MIN_BYTES: Long = 10L * GIB
+    const val DEFAULT_BYTES: Long = MIN_BYTES
+    const val MAX_BYTES: Long = 50L * GIB
+    fun normalize(bytes: Long): Long = bytes.coerceIn(MIN_BYTES, MAX_BYTES)
+}
+data class DownloadSettings(val wifiOnly: Boolean = true, val storageLimitBytes: Long = DownloadStorageBudget.DEFAULT_BYTES)
 data class DownloadLibrary(val items: List<DownloadItem> = emptyList(),
     val settings: DownloadSettings = DownloadSettings(), val initialized: Boolean = false,
     val ownerKey: String? = null, val usedBytes: Long = 0, val freeBytes: Long? = null,

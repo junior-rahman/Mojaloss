@@ -1,6 +1,8 @@
 # GitHub source and app updates
 
-The confirmed public repository is **JuelHossain/Mojaloss**. The customer requires
+The confirmed public repository is **junior-rahman/Mojaloss**, repository ID
+**1421546274**. This is the same repository previously named
+`JuelHossain/Mojaloss`; only the owner's account name changed. The customer requires
 GitHub operations through MCP. The connected MCP tools can upload source to this
 existing repository. They do not currently expose release creation or release-asset
 uploads. Source publication and an operational APK update feed are separate results.
@@ -8,21 +10,30 @@ Do not report a feed live until the release and exact asset bytes are verified.
 
 ## Release identity
 
-| Item | Current build |
+| Item | Rebuild candidate; publication pending |
 | --- | --- |
-| Repository | `JuelHossain/Mojaloss` |
-| Intended stable tag | `v0.1.8` |
-| APK asset | `MojaLoss-Sage-0.1.8-debug.apk` |
-| Application ID | `com.mojaloss.android.debug` |
-| Version / code | `0.1.8` / `9` |
+| Repository | `junior-rahman/Mojaloss` |
+| Intended stable tag | `v0.1.11` |
+| APK asset | `MojaLoss-Sage-0.1.11-debug.apk` |
+| Application ID | `com.mojaloss.android.rebuild` |
+| Version / code | `0.1.11` / `12` |
 | Minimum Android API | `26` |
-| Certificate SHA-256 | `dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1` |
+| Certificate SHA-256 | `3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6`; reverify from the frozen APK |
 | Update metadata asset | `update.json` |
 
-Retain the protected development signer. Never commit signing keys, passwords,
+The original development signing key was not recovered. This candidate uses a
+separate application ID and signer, installs beside the original app, and does
+not inherit its private data. Preserve the new development signer for subsequent
+rebuild updates. Never commit signing keys, passwords,
 server credentials, customer accounts or tokens. A default fresh CI debug key
 cannot update the installed customer build. No automatic release-signing workflow
 is configured here.
+
+The updater and manifest generator pin this rebuild certificate and the generator
+accepts only `com.mojaloss.android.rebuild`. The original app's `.debug` package
+and `dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1`
+certificate cannot supply updates for this rebuild. Preserving an original APK
+does not recover its signing key or permit an in-place upgrade from that app.
 
 ## Prepare exact release assets
 
@@ -33,16 +44,19 @@ hashes bytes but does not extract APK identity or verify signatures itself.
 
 ```sh
 python3 tools/generate_update_manifest.py generate \
-  --apk /absolute/path/MojaLoss-Sage-0.1.8-debug.apk \
-  --version-code 9 --version-name 0.1.8 --min-sdk 26 \
-  --application-id com.mojaloss.android.debug --installed-version-code 8 \
-  --verified-certificate-sha256 dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1 \
+  --apk /absolute/path/MojaLoss-Sage-0.1.11-debug.apk \
+  --version-code 12 --version-name 0.1.11 --min-sdk 26 \
+  --application-id com.mojaloss.android.rebuild --installed-version-code 0 \
+  --verified-certificate-sha256 3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6 \
   --expected-sha256 VERIFIED_APK_SHA256 \
   --notes-file /absolute/path/release-notes.txt \
   --output /absolute/path/update.json
 ```
 
-Replace VERIFIED_APK_SHA256 with the independently recorded real digest. The
+Replace VERIFIED_APK_SHA256 with the independently recorded real APK digest and
+require apksigner's signer result to match the pinned rebuild certificate above.
+Installed version 0 in this
+example represents a fresh installation, not an upgrade of the original app. The
 same arguments plus `validate --manifest /absolute/path/update.json` can check
 the prepared manifest; omit `generate`, `--notes-file` and `--output` for that call.
 The tool is offline and does not publish, sign or install anything.
@@ -64,9 +78,9 @@ When an authorized MCP capability supports the missing release operations:
 2. Attach the frozen signed APK and its matching update.json to the same release.
 3. Read back names, byte lengths and available sha256 digests, then publish stable
    (not draft or prerelease), with the intended release marked latest.
-4. Read back `https://api.github.com/repos/JuelHossain/Mojaloss/releases/latest`.
+4. Read back `https://api.github.com/repos/junior-rahman/Mojaloss/releases/latest`.
    Require exact asset paths under
-   `https://github.com/JuelHossain/Mojaloss/releases/download/v0.1.8/`.
+   `https://github.com/junior-rahman/Mojaloss/releases/download/v0.1.11/`.
    Verify public downloaded bytes against the frozen assets before claiming success.
 5. Test from a same-signer previous build: Check for updates, Download, verification,
    explicit Install update, Android confirmation; then confirm installed version
@@ -84,5 +98,25 @@ size/digest and package/version/signer, and opens Android's installer only after
 an explicit tap. Android installation confirmation remains required; opening the
 installer is not installation success. Interrupted partial downloads restart;
 complete verified downloads can recover after process recreation. Media-server
-credentials are never sent to GitHub. Failed or unavailable feeds report failure
-truthfully. A new APK can be installed manually over the same-signer previous app.
+credentials are never sent to GitHub. A latest-release metadata 404 displays the
+neutral “No published update available” state; it does not claim that the installed
+version is latest. Missing manifest/APK assets, rate limits, timeouts and connection
+failures remain separate errors. A new APK can be installed manually over the
+same-signer previous app.
+
+Redirects are followed manually for at most four hops. Metadata may stay only on
+the known owner aliases or `/repositories/1421546274/releases/latest` at GitHub's
+API host. GitHub asset redirects must preserve the exact tag and filename; approved
+release-asset CDN hosts must use the same repository's release-asset namespace.
+Every target is checked before opening its connection. HTTPS downgrade, unrelated
+repositories, unexpected paths/ports, URL credentials, fragments, encoded path
+separators, loops and malformed locations are blocked. Response cookies or
+authorization headers are not copied into subsequent requests.
+
+This rebuild is a new version prepared from recovered, reviewed source. Preserve
+the original v0.1.10 APK and recovery checkpoints. Prior v0.1.10 test results do not
+establish v0.1.11 correctness: final assembly, source/build reproducibility, tests,
+same-signer installation and required real-device/server checks need their own
+evidence before release approval. Do not generate a final `update.json` from an
+intermediate or untested APK, and do not publish a reconstruction as recovered
+original v0.1.10 source.

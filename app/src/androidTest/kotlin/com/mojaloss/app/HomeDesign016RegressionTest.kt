@@ -1,5 +1,7 @@
 package com.mojaloss.app
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +36,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.graphics.HardwareRendererCompat
 import com.mojaloss.app.feature.ui.BrowseScreen
 import com.mojaloss.app.feature.ui.FeaturedCarousel
 import com.mojaloss.app.feature.ui.HomeScreen
@@ -56,35 +59,36 @@ import org.junit.Test
 class HomeDesign016RegressionTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun featuredActionsStayInsideArtworkAndDeckHeightSurvivesDifferentCaptions() {
-        compose.setContent { MojaLossTheme { FeaturedCarousel(listOf(MOVIE, LONG_TITLE), true, {}, {}) } }
+    @Test fun featuredCaptionsStayInsideArtworkAndCarouselHeightSurvivesDifferentCaptions() {
+        compose.setContent { MojaLossTheme { FeaturedCarousel(listOf(MOVIE, LONG_TITLE), {}) } }
         val first = compose.onNodeWithTag("featured-card-movie").fetchSemanticsNode().boundsInRoot
-        val play = compose.onNodeWithTag("featured-play-movie").fetchSemanticsNode().boundsInRoot
-        assertTrue(play.left >= first.left && play.right <= first.right)
-        assertTrue(play.top >= first.top && play.bottom <= first.bottom)
+        val caption = compose.onNodeWithTag("featured-caption-movie", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(caption.left >= first.left && caption.right <= first.right)
+        assertTrue(caption.top >= first.top && caption.bottom <= first.bottom)
+        compose.onNodeWithTag("featured-play-movie").assertDoesNotExist()
         val next = compose.onNodeWithTag("featured-pager").fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Next featured card" }
         compose.runOnIdle { assertTrue(next.action()) }
         val second = compose.onNodeWithTag("featured-card-long").fetchSemanticsNode().boundsInRoot
         assertEquals(first.height, second.height, .1f)
-        compose.onNodeWithContentDescription("Play A longer story about finding the way home").assertIsDisplayed()
-        compose.onNodeWithText("New releases").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Details for A longer story about finding the way home").assertIsDisplayed()
+        compose.onNodeWithText("Recently released").assertDoesNotExist()
         compose.onNodeWithTag("featured-pager").assert(SemanticsMatcher.expectValue(
             SemanticsProperties.StateDescription, "New releases. Featured card 2 of 2"))
         compose.onNodeWithText("Recent uploads").assertDoesNotExist()
     }
 
-    @Test fun largeFontFeaturedCaptionAndPlayRemainContainedInTheFullArtwork() {
+    @Test fun largeFontFeaturedCaptionRemainsContainedWithoutHeroButtons() {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
-                MojaLossTheme { FeaturedCarousel(listOf(LONG_TITLE), true, {}, {}) }
+                MojaLossTheme { FeaturedCarousel(listOf(LONG_TITLE), {}) }
             }
         }
         val card = compose.onNodeWithTag("featured-card-long").fetchSemanticsNode().boundsInRoot
         val caption = compose.onNodeWithTag("featured-caption-long", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val play = compose.onNodeWithTag("featured-play-long").fetchSemanticsNode().boundsInRoot
         assertTrue(caption.top >= card.top && caption.bottom <= card.bottom)
-        assertTrue(play.left >= card.left && play.right <= card.right && play.bottom <= card.bottom)
+        assertTrue(caption.left >= card.left && caption.right <= card.right)
+        compose.onNodeWithTag("featured-play-long").assertDoesNotExist()
     }
 
     @Test fun continueWatchingCardResumesAndItsSeparateDetailsActionDoesNotPlay() {
@@ -128,14 +132,24 @@ class HomeDesign016RegressionTest {
     }
 
     @Test fun resettingFiltersReturnsToNewestReleaseOrder() {
+        filterTrace("method-start")
         var selected: BrowseFilter? = null
+        filterTrace("fixture-set-content-before")
         compose.setContent { MojaLossTheme {
             BrowseScreen(CatalogSnapshot(ContentStatus.READY, listOf(MOVIE)), BrowseFilter(sort = "Title"), { selected = it }, {})
         } }
+        filterTrace("fixture-set-content-after")
+        filterTrace("open-filters-before")
         compose.onNodeWithText("Filters · 1").performClick()
+        filterTrace("open-filters-after")
+        filterTrace("reset-before")
         compose.onNodeWithText("Reset").performClick()
+        filterTrace("reset-after")
+        filterTrace("apply-before")
         compose.onNodeWithText("Apply filters").performScrollTo().performClick()
+        filterTrace("apply-after")
         compose.runOnIdle { assertEquals("Release newest", selected?.sort) }
+        filterTrace("method-end")
     }
 
     @Test fun aReleasedFlingCanSpendOneDemandWithoutWalkingEveryPage() {
@@ -163,6 +177,10 @@ class HomeDesign016RegressionTest {
         compose.runOnIdle { assertEquals(1, demands); assertTrue(releasedDemand) }
         compose.mainClock.advanceTimeBy(5_000)
         compose.runOnIdle { assertEquals(1, demands) }
+    }
+
+    private fun filterTrace(step: String) {
+        Log.i("HomeDesignFilterTrace", "step=$step elapsed_ms=${SystemClock.elapsedRealtime()} drawing_enabled=${HardwareRendererCompat.isDrawingEnabled()}")
     }
 
     private companion object {

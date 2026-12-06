@@ -16,18 +16,22 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
+import com.mojaloss.app.NativeFixtureDrawingRule
 import com.mojaloss.app.BuildConfig
 import com.mojaloss.core.model.*
 import com.mojaloss.core.ui.MojaLossBackdrop
 import com.mojaloss.core.ui.MojaLossTheme
 import org.junit.Assert.*
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import java.io.File
 
 /** Native UI fixtures, no remote artwork, real server, file transfer, or decoder. */
 class DownloadsUiRegressionTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
     private val calls = mutableListOf<String>()
     private val owner = "fixture-owner"
 
@@ -91,29 +95,29 @@ class DownloadsUiRegressionTest {
         val state = mutableStateOf(library())
         compose.setContent { MojaLossTheme { screen(state.value, update = { state.value = state.value.copy(settings = it) }) } }
         compose.onNodeWithContentDescription("Download settings").performClick()
+        expandDownloadSettingsIfExposed()
         val wifi = hasText("Wi-Fi only") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
         compose.onNode(wifi).assertIsOn().performClick().assertIsOff()
-        val twoGb = hasText("2 GB") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
-        compose.onNode(twoGb).performScrollTo().performClick().assertIsSelected()
-        compose.runOnIdle { assertFalse(state.value.settings.wifiOnly); assertEquals(2L * GIB, state.value.settings.storageLimitBytes) }
+        val fiftyGb = hasText("50 GB") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        compose.onNode(fiftyGb).performScrollTo().performClick().assertIsSelected()
+        compose.runOnIdle { assertFalse(state.value.settings.wifiOnly); assertEquals(50L * GIB, state.value.settings.storageLimitBytes) }
         compose.onNodeWithText("Original files only.", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Quality").assertDoesNotExist()
         compose.onNodeWithText("Done").performScrollTo().performClick()
         compose.onNodeWithTag("download-settings").assertDoesNotExist()
     }
 
-    @Test fun confirmationUsesRealSizeQuotaAndNeverAddsAnUnsupportedQualityChoice() {
-        var confirms = 0
-        val state = mutableStateOf(DownloadSettings(storageLimitBytes = GIB))
-        val source = DownloadSource(MediaTitle("film", "Offline film"), "https://fixture.invalid/file", SessionScope("https://fixture.invalid", "fixture", 1), expectedBytes = 2L * GIB)
-        compose.setContent { MojaLossTheme { DownloadConfirmSheet(source, state.value, usedBytes = 0, freeBytes = 4L * GIB,
-            onSettings = { state.value = it }, onConfirm = { confirms++ }, onDismiss = {}) } }
-        compose.onNodeWithText("Original file · 2.0 GB").assertIsDisplayed()
-        compose.onNodeWithText("Download on Wi-Fi").performScrollTo().assertIsNotEnabled()
-        compose.runOnIdle { state.value = state.value.copy(storageLimitBytes = 5L * GIB) }
-        compose.onNodeWithText("Download on Wi-Fi").performScrollTo().assertIsEnabled().performClick()
-        compose.runOnIdle { assertEquals(1, confirms) }
-        compose.onNodeWithText("Quality").assertDoesNotExist()
+    @Test fun settingsStartAtTenGbAndOnlyOfferTenThroughFiftyGb() {
+        compose.setContent { MojaLossTheme { screen(library()) } }
+        compose.onNodeWithContentDescription("Download settings").performClick()
+        expandDownloadSettingsIfExposed()
+        val selected = hasText("10 GB") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        compose.onNode(selected).performScrollTo().assertIsSelected()
+        for (label in listOf("1 GB", "2 GB", "5 GB")) compose.onNodeWithText(label).assertDoesNotExist()
+        for (label in listOf("20 GB", "30 GB", "40 GB", "50 GB")) {
+            compose.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test fun freshDownloadControlWorksBeforePlaybackPermissionHydration() {
@@ -125,6 +129,8 @@ class DownloadsUiRegressionTest {
         compose.onNodeWithContentDescription("Download Fixture film").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(listOf("download:unhydrated"), calls); busy.value = true }
         compose.onNodeWithContentDescription("Preparing download… Fixture film").assertIsNotEnabled()
+        compose.onNodeWithText("Watch offline").assertDoesNotExist()
+        compose.onNodeWithTag("download-confirm").assertDoesNotExist()
     }
 
     @Test fun downloadsRemainReadableAt200PercentFontInBothPalettes() {
@@ -145,6 +151,17 @@ class DownloadsUiRegressionTest {
         compose.onNodeWithContentDescription("Pause Fixture waiting").performScrollTo().assertIsDisplayed().performClick()
         capture("downloads-dark-200percent-local-fixture")
         compose.runOnIdle { assertEquals(listOf("play:ready", "pause:waiting"), calls) }
+    }
+
+    private fun expandDownloadSettingsIfExposed() {
+        val settingsDialog = isDialog() and hasAnyDescendant(hasTestTag("download-settings"))
+        val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand) and hasAnyAncestor(settingsDialog)
+        val count = compose.onAllNodes(expand, useUnmergedTree = true).fetchSemanticsNodes().size
+        assertTrue("Download settings exposes at most one sheet expansion action", count <= 1)
+        if (count == 1) compose.onNode(expand, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.Expand) { action ->
+                assertTrue("The actual download settings sheet accepts expansion", action())
+            }
     }
 
     private fun assertDownloadStatusKeepsItsFirstWordReadable() {

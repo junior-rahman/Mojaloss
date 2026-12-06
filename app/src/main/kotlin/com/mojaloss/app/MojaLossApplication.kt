@@ -32,7 +32,7 @@ class MojaLossApplication : Application(), SingletonImageLoader.Factory, Downloa
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val diagnostics by lazy { SafeDiagnostics(this, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") }
     val repository by lazy { JellyfinMediaRepository(this, appScope, onConnectionDiagnostic = diagnostics::recordConnection) }
-    val appUpdater by lazy { AppUpdateManager(this, appScope, owner = "JuelHossain", repo = "MojaLoss") }
+    val appUpdater by lazy { AppUpdateManager(this, appScope, owner = "junior-rahman", repo = "Mojaloss") }
 
     override val offlineDownloads by lazy { OfflineDownloads(this, appScope, repository::downloadAuthorization) }
 

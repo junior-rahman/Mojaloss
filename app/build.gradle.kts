@@ -12,14 +12,15 @@ android {
         applicationId = "com.mojaloss.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 18
+        versionName = "0.1.17"
+        resValue("string", "app_name", "MojaLoss")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildTypes {
-        debug { applicationIdSuffix = ".debug" }
+        debug { applicationIdSuffix = ".rebuild"; resValue("string", "app_name", "MojaLoss Rebuild") }
         release { isMinifyEnabled = false }
     }
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }

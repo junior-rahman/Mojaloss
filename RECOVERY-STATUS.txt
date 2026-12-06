@@ -1,0 +1,9 @@
+Separate0.1.11 source rebuild; the original0.1.10 checkout was not recovered.
+Candidate-specific build, regression and native results are recorded in the
+checkpoint's local-verification.json, native ledger and accompanying report.
+Historical results do not validate a later candidate; external acceptance
+remains a separate requirement. This file is not a release green signal.
+Derived from verified public 0.1.8 source and preserved 0.1.10 bytecode/evidence.
+Coordinator handoff: this isolated recovery tree is owned by the recovery
+coordinator across modules; the original artifacts and public baseline stay
+unchanged. No existing active feature-owner checkout is being edited.
