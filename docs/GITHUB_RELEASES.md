@@ -8,6 +8,10 @@ existing repository. They do not currently expose release creation or release-as
 uploads. Source publication and an operational APK update feed are separate results.
 Do not report a feed live until the release and exact asset bytes are verified.
 
+Builds up to 0.1.8 check `JuelHossain/MojaLoss`, which does not resolve to this
+repository, so they cannot find updates here. Install the first build that targets
+this repository manually over the old app (same signer); later updates then work in-app.
+
 ## Release identity
 
 | Item | Rebuild candidate; publication pending |

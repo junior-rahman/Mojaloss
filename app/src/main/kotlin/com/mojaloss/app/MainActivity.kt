@@ -93,7 +93,8 @@ internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: 
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
                 AppViewModel(repository, application.applicationContext, if (preview) null else offlineDownloadsOverride ?: application.offlineDownloads,
-                    playbackOfflineDataSourceFactory = playbackOfflineDataSourceFactory) as T
+                    playbackOfflineDataSourceFactory = playbackOfflineDataSourceFactory,
+                    reportingScope = application.appScope) as T
         }
     }
     val model: AppViewModel = viewModel(key = if (preview) "preview" else "live", factory = factory)

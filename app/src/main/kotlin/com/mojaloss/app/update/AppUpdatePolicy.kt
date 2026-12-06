@@ -49,13 +49,17 @@ internal object AppUpdatePolicy {
 
     fun validComponent(value: String): Boolean = component.matches(value) && value != "." && value != ".."
 
+    /**
+     * GitHub owner and repository names are case-insensitive, and release asset URLs use the
+     * repository's own spelling. Tag and asset names must match exactly.
+     */
     fun exactAssetUrl(url: String, owner: String, repo: String, tag: String, asset: String): Boolean =
         validComponent(owner) && validComponent(repo) && validComponent(tag) && validComponent(asset) &&
             runCatching {
                 val uri = URI(url)
                 val path = uri.rawPath.split('/')
                 secureUri(uri) && uri.host.equals("github.com", true) && uri.rawQuery == null &&
-                    path.size == 7 && path[1].equals(owner, true) && path[2].equals(repo, true) &&
+                    path.size == 7 && path[0].isEmpty() && path[1].equals(owner, true) && path[2].equals(repo, true) &&
                     path.drop(3) == listOf("releases", "download", tag, asset)
             }.getOrDefault(false)
 

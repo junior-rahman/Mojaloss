@@ -16,7 +16,7 @@ internal fun normalizeCatalogQuery(query: CatalogQuery): CatalogQuery = query.co
 
 internal fun catalogQueryKey(query: CatalogQuery): String {
     val normalized = normalizeCatalogQuery(query)
-    if (normalized == CatalogQuery()) return "home-v4-release-year"
+    if (normalized == CatalogQuery()) return HOME_CATALOG_QUERY_KEY
     val genres = normalized.filter.canonicalGenres()
     val common = listOf(normalized.destination.name, normalized.filter.kind?.name.orEmpty(),
         normalized.filter.year?.toString().orEmpty(), normalized.filter.sort, normalized.search)

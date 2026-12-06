@@ -9,6 +9,9 @@ import com.mojaloss.core.model.*
 import com.mojaloss.core.player.Media3MainPlayerController
 import com.mojaloss.core.downloads.OfflineDownloads
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
@@ -26,6 +29,11 @@ class AppViewModel(
     private val applicationContext: Context,
     private val offlineDownloads: OfflineDownloads? = null,
     private val playbackOfflineDataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
+    /**
+     * Playback reports outlive this ViewModel: the final "stopped" sample is sent while the
+     * ViewModel is being cleared, when viewModelScope is already cancelled.
+     */
+    private val reportingScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ViewModel() {
     val downloadLibrary: StateFlow<DownloadLibrary> = offlineDownloads?.library
         ?: MutableStateFlow(DownloadLibrary(initialized = true, message = "Downloads are unavailable in this preview."))
@@ -340,6 +348,16 @@ class AppViewModel(
                         }
                         val controller = Media3MainPlayerController(applicationContext, viewModelScope,
                             offlineDataSourceFactory = playbackOfflineDataSourceFactory,
+                            compatibleSource = { failed ->
+                                // This device could not decode the original file: ask once for a converted stream.
+                                when (val compatible = repository.prepareCompatiblePlayback(failed.title.id, fromStart)) {
+                                    is OperationResult.Success -> compatible.value.takeIf {
+                                        operation == playbackGeneration && it.sessionScope == initialScope &&
+                                            currentScope() == initialScope
+                                    }
+                                    is OperationResult.Failure -> null
+                                }
+                            },
                             onObservation = ::reportPlaybackObservation)
                         applySavedPlaybackPreferences(controller)
                         _player.value = controller
@@ -400,7 +418,7 @@ class AppViewModel(
         val epoch = playbackReportEpoch
         val predecessor = playbackReportTail
         lateinit var request: Job
-        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+        request = reportingScope.launch(start = CoroutineStart.LAZY) {
             try {
                 predecessor?.join()
                 ensureActive()
