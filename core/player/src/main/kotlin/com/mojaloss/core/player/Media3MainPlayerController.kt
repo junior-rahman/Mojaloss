@@ -29,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -330,6 +331,9 @@ class Media3MainPlayerController(
         if (value) pause()
     }
 
+    internal val httpClientShutdownForTest: Boolean
+        get() = httpClient.dispatcher.executorService.isShutdown
+
     override fun release() {
         checkMainThread()
         if (released) return
@@ -339,8 +343,14 @@ class Media3MainPlayerController(
         compatibleJob?.cancel()
         samplingJob.cancel()
         exoPlayer.release()
-        httpClient.dispatcher.cancelAll()
-        httpClient.connectionPool.evictAll()
+        val client = httpClient
+        // Closing active/idle TLS sockets on the main thread triggers NetworkOnMainThreadException;
+        // run teardown on IO independent of scope so onCleared() cleanup always finishes.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { client.dispatcher.cancelAll() }
+            runCatching { client.connectionPool.evictAll() }
+            runCatching { client.dispatcher.executorService.shutdown() }
+        }
         selections = emptyMap()
     }
 

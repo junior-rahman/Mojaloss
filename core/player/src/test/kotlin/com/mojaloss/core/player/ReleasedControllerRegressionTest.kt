@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,6 +41,20 @@ class ReleasedControllerRegressionTest {
             assertEquals(before, controller.snapshot.value)
             assertEquals(0, observations)
             assertFalse(controller.canRetry)
+        } finally { controller.release(); scope.cancel() }
+    }
+
+    @Test fun releaseShutsDownHttpClientOffMainThread() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val controller = Media3MainPlayerController(RuntimeEnvironment.getApplication(), scope,
+            onObservation = {})
+        try {
+            controller.release()
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!controller.httpClientShutdownForTest && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10)
+            }
+            assertTrue(controller.httpClientShutdownForTest)
         } finally { controller.release(); scope.cancel() }
     }
 }

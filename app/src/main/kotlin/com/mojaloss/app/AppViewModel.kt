@@ -1256,7 +1256,7 @@ class AppViewModel(
             }
         }
     }
-    override fun onCleared() { _player.value?.release() }
+    override fun onCleared() { releaseCurrentPlayer() }
 
     private fun applySavedPlaybackPreferences(controller: Media3MainPlayerController) {
         val preferences = repository.preferences.value
