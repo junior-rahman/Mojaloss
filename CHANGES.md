@@ -24,3 +24,11 @@ Base: MojaLoss-0.1.17-source.zip (sha256 30ff4467...af73), imported unchanged as
 | 18 | d008ac3 | Lint follow-ups for the new code |
 
 The local `keystore.properties` points at this computer's Android debug keystore. It is git-ignored and was never committed.
+
+## 0.1.24 import decision (Dec 10, 2026, 12:52 AM ET — Juel)
+
+- **Release `applicationId`:** `com.mojaloss.android` (`app_name = "MojaLoss"`, `versionCode = 25`, `versionName = "0.1.24"`).
+- **Debug `applicationId`:** `com.mojaloss.android.debug` (`applicationIdSuffix = ".debug"`, `app_name = "MojaLoss Debug"`), matching `origin/main` so debug and release builds install side by side.
+- **Update feed (`AppUpdatePolicy` & `tools/generate_update_manifest.py`):** Accepts only `com.mojaloss.android` release APKs (`MojaLoss-<version>-release.apk`) signed by a trusted signer (`TRUSTED_SIGNERS`: `3d7ae182...` and interim `abe1e757...`).
+- **Phone `0.1.17` (`com.mojaloss.android.rebuild`, signed `3d7ae182...`):** Will not update in place to `com.mojaloss.android`; it installs side by side as a separate app, and original `3d7ae182...` keystore recovery is handled separately.
+- **Existing original `com.mojaloss.android` installs:** Per repo records, the original signing key was not recovered, so Android PackageManager blocks an in-place upgrade over a differently signed `com.mojaloss.android` install (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`); an older install must be uninstalled first (or signed with the matching recovered key).

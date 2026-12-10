@@ -9,7 +9,7 @@ plugins {
 
 // Signing: read from a local, git-ignored keystore.properties or MOJALOSS_* env vars. Never commit secrets.
 // TODO(Juel): swap in the original rebuild key (cert 3d7ae182...) when recovered.
-// Final package (Juel, 2026-10-22): com.mojaloss.android.rebuild for debug and release, so both update the same install.
+// Final package (Juel, 2026-12-10 12:52 AM ET): com.mojaloss.android for release; debug uses .debug suffix for side-by-side installs.
 val signingProps = Properties().apply {
     rootProject.file("keystore.properties").takeIf { it.isFile }?.inputStream()?.use(::load)
 }
@@ -20,12 +20,12 @@ android {
     namespace = "com.mojaloss.app"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.mojaloss.android.rebuild"
+        applicationId = "com.mojaloss.android"
         minSdk = 26
         targetSdk = 36
         versionCode = 25
         versionName = "0.1.24"
-        resValue("string", "app_name", "MojaLoss Rebuild")
+        resValue("string", "app_name", "MojaLoss")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -41,7 +41,8 @@ android {
     }
     buildTypes {
         debug {
-            resValue("string", "app_name", "MojaLoss Rebuild")
+            applicationIdSuffix = ".debug"
+            resValue("string", "app_name", "MojaLoss Debug")
             signingConfigs.findByName("mojaloss")?.let { signingConfig = it }
         }
         release {

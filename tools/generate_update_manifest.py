@@ -18,8 +18,10 @@ import sys
 import tempfile
 
 
-APPLICATION_ID = "com.mojaloss.android.rebuild"
+APPLICATION_ID = "com.mojaloss.android"
 CERTIFICATE_SHA256 = "3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6"
+INTERIM_CERTIFICATE_SHA256 = "abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a"
+TRUSTED_SIGNERS = frozenset({CERTIFICATE_SHA256, INTERIM_CERTIFICATE_SHA256})
 MAX_APK_BYTES = 200 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_NOTES_CHARACTERS = 20_000
@@ -57,17 +59,17 @@ def sha256_file(path: Path) -> tuple[int, str]:
 
 
 def verified_identity(args: argparse.Namespace) -> tuple[int, str]:
-    require(args.application_id == APPLICATION_ID, "Application ID does not match the installed app.")
+    require(args.application_id == APPLICATION_ID, f"Application ID must be {APPLICATION_ID}.")
     require(0 <= args.installed_version_code < args.version_code <= MAX_VERSION_CODE,
             "Release versionCode must exceed the installed versionCode and fit an Android integer.")
     require(VERSION.fullmatch(args.version_name) is not None and len(args.version_name) <= 80,
-            "Use a stable numeric versionName, for example 0.1.11.")
+            "Use a stable numeric versionName, for example 0.1.24.")
     require(26 <= args.min_sdk <= MAX_VERSION_CODE, "minSdk must be at least 26.")
-    require(args.verified_certificate_sha256.lower() == CERTIFICATE_SHA256,
-            "Certificate does not match MojaLoss Rebuild's pinned signing certificate. Do not use a new key.")
+    require(args.verified_certificate_sha256.lower() in TRUSTED_SIGNERS,
+            "Certificate does not match a pinned MojaLoss trusted signing certificate. Do not use an untrusted key.")
     require(HEX_DIGEST.fullmatch(args.expected_sha256) is not None,
             "Expected APK SHA-256 must contain exactly 64 hexadecimal characters.")
-    expected_name = f"MojaLoss-Sage-{args.version_name}-debug.apk"
+    expected_name = f"MojaLoss-{args.version_name}-release.apk"
     require(args.apk.name == expected_name, f"Release APK filename must be {expected_name}.")
     size, digest = sha256_file(args.apk)
     require(digest == args.expected_sha256.lower(),

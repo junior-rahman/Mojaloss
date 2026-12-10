@@ -28,9 +28,9 @@ import org.junit.Test
 class AppUpdateUiTest {
     @get:Rule val compose = createComposeRule()
     private val calls = mutableListOf<String>()
-    private val release = AppUpdateRelease(8, "0.1.7", 26, "com.mojaloss.android.debug", "MojaLoss-Sage-0.1.7-debug.apk",
+    private val release = AppUpdateRelease(8, "0.1.7", 26, "com.mojaloss.android", "MojaLoss-0.1.7-release.apk",
         4L * MIB, "a".repeat(64), "Fullscreen playback and smoother Home.",
-        "https://github.com/fixture/fixture/releases/download/v0.1.7/MojaLoss-Sage-0.1.7-debug.apk", "")
+        "https://github.com/fixture/fixture/releases/download/v0.1.7/MojaLoss-0.1.7-release.apk", "")
 
     @Test fun checkingShowsPendingStateAndCancelWithoutAnInstallAction() {
         compose.setContent { Screen(AppUpdateState(AppUpdatePhase.CHECKING, "0.1.6")) }

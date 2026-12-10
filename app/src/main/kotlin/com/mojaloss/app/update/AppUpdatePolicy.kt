@@ -35,6 +35,7 @@ data class AppUpdateState(
 internal object AppUpdatePolicy {
     const val MAX_APK_BYTES = 200L * 1024 * 1024
     const val DISK_RESERVE_BYTES = 64L * 1024 * 1024
+    const val RELEASE_APPLICATION_ID = "com.mojaloss.android"
     // The separately packaged rebuild must keep its own signer for future updates.
     const val CERTIFICATE_SHA256 = "3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6"
     // 0.1.18+ interim signer (original rebuild keystore unavailable). Android itself still refuses
@@ -110,7 +111,7 @@ internal object AppUpdatePolicy {
         uri.rawPath == uri.normalize().rawPath
 
     fun validate(release: AppUpdateRelease, packageName: String, currentCode: Long, sdk: Int) {
-        require(release.applicationId == packageName) { "This update is for a different app." }
+        require(release.applicationId == RELEASE_APPLICATION_ID && release.applicationId == packageName) { "This update is for a different app." }
         require(release.versionCode in 1..Int.MAX_VALUE.toLong()) { "Invalid update version." }
         require(release.versionCode > currentCode) { "This update is already installed." }
         require(release.versionName.length <= 80 && version.matches(release.versionName)) { "Invalid update version." }
@@ -122,13 +123,12 @@ internal object AppUpdatePolicy {
         require(release.notes.length <= 20_000) { "The update notes are too large." }
     }
 
-    fun assetNames(version: String): Set<String> = setOf(
-        "MojaLoss-Sage-$version-debug.apk", "MojaLoss-$version-release.apk", "MojaLoss-$version-debug.apk")
+    fun assetNames(version: String): Set<String> = setOf("MojaLoss-$version-release.apk")
 
     fun validIdentity(
         actualPackage: String, expectedPackage: String, actualCode: Long, expectedCode: Long,
         installedSigners: Set<String>, candidateSigners: Set<String>,
-    ): Boolean = actualPackage == expectedPackage && actualCode == expectedCode &&
+    ): Boolean = actualPackage == RELEASE_APPLICATION_ID && actualPackage == expectedPackage && actualCode == expectedCode &&
         installedSigners.size == 1 && installedSigners.single() in TRUSTED_SIGNERS && candidateSigners == installedSigners
 
     fun hasSpace(freeBytes: Long, expectedBytes: Long): Boolean = expectedBytes in 1..MAX_APK_BYTES &&
