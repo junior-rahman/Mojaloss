@@ -101,7 +101,7 @@ class AppUpdatePolicyTest {
     }
 
     @Test fun candidateMustMatchExactVersionPackageAndCurrentPinnedSigner() {
-        val pin = setOf(AppUpdatePolicy.CERTIFICATE_SHA256)
+        val pin = setOf(AppUpdatePolicy.RELEASE_CERTIFICATE_SHA256)
         assertTrue(AppUpdatePolicy.validIdentity("com.mojaloss.android", "com.mojaloss.android", 25, 25, pin, pin))
         assertFalse(AppUpdatePolicy.validIdentity("other", "com.mojaloss.android", 25, 25, pin, pin))
         assertFalse(AppUpdatePolicy.validIdentity("com.mojaloss.android.debug", "com.mojaloss.android", 25, 25, pin, pin))
@@ -116,21 +116,27 @@ class AppUpdatePolicyTest {
     }
 
     @Test fun originalLostSignerCannotUpdateTheSeparatelyPackagedRebuild() {
+        assertEquals("ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b",
+            AppUpdatePolicy.RELEASE_CERTIFICATE_SHA256)
         assertEquals("3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6",
             AppUpdatePolicy.CERTIFICATE_SHA256)
-        val rebuild = setOf(AppUpdatePolicy.CERTIFICATE_SHA256)
-        val original = setOf("dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1")
-        assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, rebuild, original))
-        assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, original, rebuild))
-        assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, original, original))
+        val releasePin = setOf(AppUpdatePolicy.RELEASE_CERTIFICATE_SHA256)
+        val lostRebuild = setOf(AppUpdatePolicy.CERTIFICATE_SHA256)
+        val lostOriginal = setOf("dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1")
+        for (lost in listOf(lostOriginal, lostRebuild)) {
+            assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, releasePin, lost))
+            assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, lost, releasePin))
+            assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, lost, lost))
+        }
     }
 
     @Test fun interimSignerUpdatesItselfButNotAcrossSigners() {
         val interim = setOf(AppUpdatePolicy.INTERIM_CERTIFICATE_SHA256)
-        val pin = setOf(AppUpdatePolicy.CERTIFICATE_SHA256)
+        val pin = setOf(AppUpdatePolicy.RELEASE_CERTIFICATE_SHA256)
         assertTrue(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, interim, interim))
         assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, interim, pin))
         assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, pin, interim))
+        assertFalse(AppUpdatePolicy.validIdentity(release.applicationId, release.applicationId, 25, 25, interim, setOf(AppUpdatePolicy.CERTIFICATE_SHA256)))
     }
 
     @Test fun releaseAssetNamesAreAccepted() {

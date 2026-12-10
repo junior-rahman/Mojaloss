@@ -1,3 +1,4 @@
+import org.gradle.api.GradleException
 import java.util.Properties
 
 plugins {
@@ -8,13 +9,25 @@ plugins {
 }
 
 // Signing: read from a local, git-ignored keystore.properties or MOJALOSS_* env vars. Never commit secrets.
-// TODO(Juel): swap in the original rebuild key (cert 3d7ae182...) when recovered.
+// Release builds require the dedicated PKCS12 release keystore (public cert ac00d765...; original rebuild key 3d7ae182... lost Dec 10, 2026).
 // Final package (Juel, 2026-12-10 12:52 AM ET): com.mojaloss.android for release; debug uses .debug suffix for side-by-side installs.
 val signingProps = Properties().apply {
     rootProject.file("keystore.properties").takeIf { it.isFile }?.inputStream()?.use(::load)
 }
-fun signingValue(key: String, env: String): String? = signingProps.getProperty(key) ?: System.getenv(env)
+fun signingValue(key: String, env: String): String? =
+    (signingProps.getProperty(key) ?: System.getenv(env))?.trim()?.takeIf { it.isNotEmpty() }
+
 val signingStore = signingValue("storeFile", "MOJALOSS_STORE_FILE")
+val signingStorePassword = signingValue("storePassword", "MOJALOSS_STORE_PASSWORD")
+val signingKeyAlias = signingValue("keyAlias", "MOJALOSS_KEY_ALIAS")
+val signingKeyPassword = signingValue("keyPassword", "MOJALOSS_KEY_PASSWORD")
+val missingReleaseSigning = listOfNotNull(
+    if (signingStore == null) "storeFile / MOJALOSS_STORE_FILE" else null,
+    if (signingStorePassword == null) "storePassword / MOJALOSS_STORE_PASSWORD" else null,
+    if (signingKeyAlias == null) "keyAlias / MOJALOSS_KEY_ALIAS" else null,
+    if (signingKeyPassword == null) "keyPassword / MOJALOSS_KEY_PASSWORD" else null,
+)
+val hasReleaseSigning = missingReleaseSigning.isEmpty()
 
 android {
     namespace = "com.mojaloss.app"
@@ -32,11 +45,17 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.systemProperty("design.out", System.getProperty("design.out") ?: layout.buildDirectory.dir("design").get().asFile.absolutePath) } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     signingConfigs {
+        if (hasReleaseSigning) create("release") {
+            storeFile = file(signingStore!!)
+            storePassword = signingStorePassword
+            keyAlias = signingKeyAlias
+            keyPassword = signingKeyPassword
+        }
         if (signingStore != null) create("mojaloss") {
             storeFile = file(signingStore)
-            storePassword = signingValue("storePassword", "MOJALOSS_STORE_PASSWORD")
-            keyAlias = signingValue("keyAlias", "MOJALOSS_KEY_ALIAS")
-            keyPassword = signingValue("keyPassword", "MOJALOSS_KEY_PASSWORD")
+            storePassword = signingStorePassword
+            keyAlias = signingKeyAlias
+            keyPassword = signingKeyPassword
         }
     }
     buildTypes {
@@ -49,8 +68,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Unsigned unless keystore.properties / env vars are present.
-            signingConfigs.findByName("mojaloss")?.let { signingConfig = it }
+            // Unsigned by default (never signed with a debug key); guarded below for release packaging tasks.
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
@@ -95,4 +114,31 @@ dependencies {
 // Compose preview screenshots need the debug-only ui-test-manifest host activity.
 tasks.withType<Test>().matching { it.name.contains("Release") }.configureEach {
     filter.excludeTestsMatching("*DesignPreviewTest")
+}
+
+// Fail fast only when release packaging is requested without a complete release signing config.
+gradle.taskGraph.whenReady {
+    val releasePackagingRequested = allTasks.any { task ->
+        task.project == project && (
+            task.name == "assembleRelease" ||
+            task.name == "bundleRelease" ||
+            task.name == "packageRelease" ||
+            task.name == "packageReleaseBundle"
+        )
+    }
+    if (releasePackagingRequested) {
+        if (missingReleaseSigning.isNotEmpty()) {
+            throw GradleException(
+                "Release signing configuration is incomplete. Missing: " +
+                    missingReleaseSigning.joinToString(", ") +
+                    ". Provide them via git-ignored keystore.properties or MOJALOSS_STORE_FILE, " +
+                    "MOJALOSS_STORE_PASSWORD, MOJALOSS_KEY_ALIAS, and MOJALOSS_KEY_PASSWORD environment variables."
+            )
+        }
+        if (!file(signingStore!!).isFile) {
+            throw GradleException(
+                "Release signing keystore file does not exist (configured via storeFile / MOJALOSS_STORE_FILE)."
+            )
+        }
+    }
 }
