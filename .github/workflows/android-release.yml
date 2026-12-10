@@ -18,17 +18,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Verify the checked-in Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v4
+        uses: gradle/actions/wrapper-validation@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
 
       - name: Decode release keystore
         shell: bash
@@ -69,13 +69,43 @@ jobs:
           MOJALOSS_KEY_PASSWORD: ${{ secrets.MOJALOSS_RELEASE_KEY_PASSWORD }}
         run: ./gradlew --no-daemon :app:assembleRelease
 
-      - name: Verify release APK signature
+      - name: Verify release APK signature and set asset name
+        id: verify_apk
         shell: bash
         run: |
           set -euo pipefail
-          apk_path="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "${apk_path}" ]; then
-            echo "::error::Expected release APK was not produced at ${apk_path}."
+          apk_dir="app/build/outputs/apk/release"
+          meta_path="${apk_dir}/output-metadata.json"
+          if [ ! -f "${meta_path}" ]; then
+            echo "::error::Missing AGP release metadata at ${meta_path}."
+            exit 1
+          fi
+
+          metadata_vars="$(python3 - "${meta_path}" <<'PY'
+          import json, re, sys
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              data = json.load(fh)
+          if data.get("applicationId") != "com.mojaloss.android":
+              raise SystemExit(f"Unexpected release applicationId: {data.get('applicationId')!r}")
+          elements = data.get("elements") or []
+          if len(elements) != 1:
+              raise SystemExit(f"Expected 1 APK element in output-metadata.json, found {len(elements)}")
+          el = elements[0]
+          version_name = el.get("versionName") or ""
+          output_file = el.get("outputFile") or ""
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version_name) or len(version_name) > 80:
+              raise SystemExit(f"Invalid release versionName: {version_name!r}")
+          if not output_file or "/" in output_file or "\\" in output_file or not output_file.endswith(".apk"):
+              raise SystemExit(f"Invalid release outputFile: {output_file!r}")
+          print(version_name)
+          print(output_file)
+          PY
+          )"
+          version_name="$(printf '%s\n' "${metadata_vars}" | sed -n '1p')"
+          output_file="$(printf '%s\n' "${metadata_vars}" | sed -n '2p')"
+          built_apk="${apk_dir}/${output_file}"
+          if [ ! -f "${built_apk}" ]; then
+            echo "::error::Expected release APK was not produced at ${built_apk}."
             exit 1
           fi
 
@@ -87,7 +117,7 @@ jobs:
           fi
 
           expected_sha256="ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b"
-          certs_output="$("${apksigner_bin}" verify --print-certs "${apk_path}")"
+          certs_output="$("${apksigner_bin}" verify --print-certs "${built_apk}")"
           mapfile -t actual_digests < <(
             printf '%s\n' "${certs_output}" \
               | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest:[[:space:]]*([0-9a-fA-F:]+).*$/\1/p' \
@@ -107,11 +137,23 @@ jobs:
             exit 1
           fi
 
+          final_name="MojaLoss-${version_name}-release.apk"
+          final_apk="${apk_dir}/${final_name}"
+          if [ "${built_apk}" != "${final_apk}" ]; then
+            mv -f "${built_apk}" "${final_apk}"
+          fi
+          if [ ! -f "${final_apk}" ]; then
+            echo "::error::Renamed release APK missing at ${final_apk}."
+            exit 1
+          fi
+          echo "Prepared signed release APK: ${final_name}"
+          printf 'apk_path=%s\n' "${final_apk}" >> "${GITHUB_OUTPUT}"
+
       - name: Upload signed release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mojaloss-release-apk-${{ github.run_id }}
-          path: app/build/outputs/apk/release/app-release.apk
+          path: ${{ steps.verify_apk.outputs.apk_path }}
           retention-days: 7
           if-no-files-found: error
 
