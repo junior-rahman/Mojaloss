@@ -75,6 +75,11 @@ android {
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
 }
 kotlin { jvmToolchain(17) }
+val robolectricSdks by configurations.creating { isTransitive = false }
+val syncRobolectricSdks by tasks.registering(Sync::class) {
+    from(robolectricSdks)
+    into(layout.buildDirectory.dir("robolectric-sdks"))
+}
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:ui"))
@@ -102,6 +107,7 @@ dependencies {
     debugImplementation(libs.compose.tooling)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.17")
+    robolectricSdks("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
     testImplementation(libs.compose.ui.test)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test)
@@ -112,6 +118,11 @@ dependencies {
 }
 
 // Compose preview screenshots need the debug-only ui-test-manifest host activity.
+tasks.withType<Test>().configureEach {
+    dependsOn(syncRobolectricSdks)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-sdks").get().asFile.absolutePath)
+}
 tasks.withType<Test>().matching { it.name.contains("Release") }.configureEach {
     filter.excludeTestsMatching("*DesignPreviewTest")
 }
