@@ -136,7 +136,7 @@ class DownloadAdmissionDataTest {
         Fixture().use { f ->
             f.connect(); val connected = f.repository.session.value as SessionState.Connected
             val key = downloadOwnerKey(connected.scope)
-            assertEquals(mapOf("X-Emby-Token" to TOKEN), f.repository.downloadAuthorization(key)!!.headers)
+            assertEquals(mapOf("Authorization" to "MediaBrowser Token=\"$TOKEN\""), f.repository.downloadAuthorization(key)!!.headers)
             assertNull(f.repository.downloadAuthorization(downloadOwnerKey(SCOPE.copy(accountId = OTHER))))
             PrivateStorage(f.context).saveSession(StoredSession(ServerUrls.normalize(INPUT), OTHER, TOKEN))
             assertNull(f.repository.downloadAuthorization(key))
@@ -155,7 +155,7 @@ class DownloadAdmissionDataTest {
             assertFalse(reopened.catalog.value.isCached); assertTrue(reopened.catalog.value.titles.isEmpty())
             assertFalse(reopened.catalog.value.isConnectionVerified)
             assertFalse(reopened.catalog.value.message.orEmpty().contains("saved library"))
-            assertEquals(TOKEN, reopened.downloadAuthorization(downloadOwnerKey(pending.scope))!!.headers["X-Emby-Token"])
+            assertEquals("MediaBrowser Token=\"$TOKEN\"", reopened.downloadAuthorization(downloadOwnerKey(pending.scope))!!.headers["Authorization"])
             val before = f.requests.size
             assertTrue(reopened.prepareDownload(ITEM) is OperationResult.Failure)
             assertEquals(before, f.requests.size); assertEquals(0, f.transport.dnsAttempts.get())

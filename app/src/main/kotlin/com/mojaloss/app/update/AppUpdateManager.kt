@@ -120,7 +120,8 @@ class AppUpdateManager(
                 AppUpdatePolicy.validate(release, app.packageName, installed.code(), Build.VERSION.SDK_INT)
                 clearFiles()
                 kotlin.check(directory.exists() || directory.mkdirs()) { "Update storage is unavailable." }
-                kotlin.check(AppUpdatePolicy.hasSpace(directory.usableSpace, release.size)) { "Free some device storage before downloading this update." }
+                val startSpace = allocatableBytes()
+                kotlin.check(AppUpdatePolicy.hasSpace(startSpace, release.size)) { "Free some device storage before downloading this update." }
                 withTimeout(10 * 60_000L) {
                     val response = open(release.downloadUrl, allowRedirects = true)
                     try {
@@ -140,7 +141,7 @@ class AppUpdateManager(
                                 if (read == 0) continue
                                 count += read
                                 require(count <= release.size) { "The update file is larger than expected." }
-                                require(directory.usableSpace >= AppUpdatePolicy.DISK_RESERVE_BYTES + read) { "Not enough device storage to finish this update." }
+                                require(startSpace - count >= AppUpdatePolicy.DISK_RESERVE_BYTES) { "Not enough device storage to finish this update." }
                                 output.write(buffer, 0, read)
                                 digest.update(buffer, 0, read)
                                 val now = System.nanoTime()
@@ -348,6 +349,12 @@ class AppUpdateManager(
         require(archive.versionName == release.versionName) { "The update version did not match its release." }
         require(archive.applicationInfo?.minSdkVersion == release.minSdk) { "The update Android version did not match its release." }
     }
+
+    /** StorageManager allocatable bytes (includes clearable cache); falls back to usableSpace. */
+    private fun allocatableBytes(): Long = runCatching {
+        val storage = app.getSystemService(android.os.storage.StorageManager::class.java)
+        storage.getAllocatableBytes(storage.getUuidForPath(directory))
+    }.getOrElse { directory.usableSpace }
 
     @Suppress("DEPRECATION") private fun packageInfo(name: String): PackageInfo = app.packageManager.getPackageInfo(name,
         if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)

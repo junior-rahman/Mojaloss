@@ -8,18 +8,16 @@ artwork and compact glass surfaces form one Home feed; Search, Explore and My
 List open contextual sheets without a bottom navigation bar or rail. The Media3
 player adapts to the available window and supported measured folding panes.
 
-## Current rebuild
+## Current package identity (`0.1.24`, versionCode `25`)
 
-Version **0.1.11 (12)** is a separate source rebuild. The original unpublished
-0.1.10 checkout was lost during workspace maintenance; its tested APK and
-recovery evidence are preserved. This tree does not claim to be that original
-source. See [rebuild provenance and acceptance](docs/REBUILD_0.1.11.md) for build
-inputs, installation identity and remaining verification.
+Per Juel's decision (**Dec 10, 2026, 12:52 AM ET**):
+- **Release (`MojaLoss`):** `com.mojaloss.android`.
+- **Debug (`MojaLoss Debug`):** `com.mojaloss.android.debug` (`applicationIdSuffix = ".debug"`, matching `origin/main` so debug and release builds install side by side).
+- **Update feed (`AppUpdatePolicy` & `tools/generate_update_manifest.py`):** accepts only `com.mojaloss.android` release APKs (`MojaLoss-<version>-release.apk`) signed by a trusted signer (`3d7ae182...` or interim `abe1e757...`).
+- **Installed phone `0.1.17` (`com.mojaloss.android.rebuild`, signed `3d7ae182...`):** Because `0.1.17` uses the `com.mojaloss.android.rebuild` package ID, `com.mojaloss.android` installs alongside it as a separate app rather than updating it in place (account, preferences, and offline downloads remain isolated); original `3d7ae182...` signing-key recovery is handled separately.
+- **Phones with an original `com.mojaloss.android` install:** The original signing key was not recovered in repo history, so Android PackageManager refuses an in-place update (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) when certificates differ; an existing older `com.mojaloss.android` install must be uninstalled first (wiping its local account, preferences, and offline downloads) before installing the new release unless the original key is recovered.
 
-The debug candidate installs as **MojaLoss Rebuild** beside the existing app.
-Its package is `com.mojaloss.android.rebuild`; the original signing key was not
-recovered, so this separate installation does not inherit the existing app's
-private account, settings or downloaded videos.
+Earlier rebuild checkpoints (`0.1.11`–`0.1.17`) used `com.mojaloss.android.rebuild` (**MojaLoss Rebuild**); see [rebuild provenance and acceptance](docs/REBUILD_0.1.11.md) for historical background.
 
 ## Recovered baseline history
 
@@ -94,9 +92,9 @@ needs to receive the standard `HTTP_PROXY` / `HTTPS_PROXY` settings explicitly.
 It uses those environment settings, without storing credentials. Source archives
 do not include toolchains, caches, local SDK settings or signing keys.
 
-Debug application ID: `com.mojaloss.android.rebuild`. Release application ID:
-`com.mojaloss.android`. APK output: `app/build/outputs/apk/debug/app-debug.apk`.
-The delivered APK uses a development signing key; production signing is a later
+Debug application ID: `com.mojaloss.android.debug` (`MojaLoss Debug`). Release application ID:
+`com.mojaloss.android` (`MojaLoss`). APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+The debug APK uses a development signing key; production signing is a separate
 release step.
 
 The recovered public baseline omitted four optional generated debug-preview PNGs.

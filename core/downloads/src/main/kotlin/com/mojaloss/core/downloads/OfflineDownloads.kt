@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.mojaloss.core.downloads
 
 import android.content.Context
@@ -50,6 +52,9 @@ class OfflineDownloads internal constructor(
     private val context = context.applicationContext
     private val directory = File(this.context.noBackupFilesDir, "offline-media")
     private val store = DownloadStore(directory)
+    private val space = DownloadSpace(this.context, directory)
+    private val retryAttempts = mutableMapOf<String, Int>()
+    private val retryJobs = mutableMapOf<String, Job>()
     private val lock = Any()
     private val rows = linkedMapOf<String, StoredDownload>()
     private val submittedIds = mutableSetOf<String>()
@@ -85,7 +90,7 @@ class OfflineDownloads internal constructor(
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             initializationFailure = DownloadErrors.opening((failure as? DownloadOpenFailure)?.stage
-                ?: DownloadOpenStage.INDEX, directory.exists() && directory.usableSpace < DownloadPolicy.DISK_RESERVE_BYTES)
+                ?: DownloadOpenStage.INDEX, directory.exists() && space.allocatableBytes() < DownloadPolicy.DISK_RESERVE_BYTES)
             _library.value = _library.value.copy(initialized = true, ownerKey = owner?.let(::downloadOwnerKey),
                 settings = settings, message = initializationFailure)
         }
@@ -122,7 +127,7 @@ class OfflineDownloads internal constructor(
         manager = created
         index = created.downloadIndex
         created.maxParallelDownloads = 1
-        created.minRetryCount = 1
+        created.minRetryCount = 3 // Media3's in-transfer retries; DownloadRetryPolicy handles the rest.
         created.requirements = Requirements(Requirements.NETWORK)
         created.pauseDownloads() // Account restoration must finish before any network transfer.
         created.addListener(object : DownloadManager.Listener {
@@ -144,11 +149,22 @@ class OfflineDownloads internal constructor(
             override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
                 if (download.state == Download.STATE_FAILED) {
                     val causes = generateSequence(finalException as Throwable?) { it.cause }.take(12).toList()
-                    val problem = DownloadErrors.message(hasUsableNetwork(),
-                        causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode,
-                        causes.filterIsInstance<TransferBlocked>().firstOrNull()?.message)
-                    synchronized(lock) { rows[download.request.id]?.let { rows[it.id] = it.copy(problem = problem) } }
+                    val code = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+                    val blocked = causes.filterIsInstance<TransferBlocked>().firstOrNull()?.message
+                    val usable = hasUsableNetwork()
+                    val id = download.request.id
+                    val attempt = synchronized(lock) { (retryAttempts[id] ?: 0) + 1 }
+                    val retrying = DownloadRetryPolicy.isTransient(code, blocked, usable) && DownloadRetryPolicy.shouldRetry(attempt)
+                    val problem = if (retrying) DownloadRetryPolicy.message(attempt) else DownloadErrors.message(usable, code, blocked)
+                    synchronized(lock) {
+                        rows[id]?.let { rows[it.id] = it.copy(problem = problem) }
+                        if (retrying) retryAttempts[id] = attempt else retryAttempts -= id
+                    }
                     persistAsync()
+                    if (retrying) scheduleAutomaticRetry(id, attempt)
+                } else if (download.state == Download.STATE_COMPLETED) {
+                    synchronized(lock) { retryAttempts -= download.request.id; retryJobs.remove(download.request.id)?.cancel() }
+                    space.invalidate()
                 }
                 // addDownload updates currentDownloads asynchronously. The enqueue call can
                 // see an empty queue, so attach the foreground service when Media3 accepts it.
@@ -259,9 +275,19 @@ class OfflineDownloads internal constructor(
             return OperationResult.Failure(problem)
         }
     }
-    fun pause(id: String) = updateRow(id) { it.copy(userPaused = true, problem = null) }
-    fun resume(id: String) { resumeOrRetry(id) }
-    fun retry(id: String) { resumeOrRetry(id) }
+    fun pause(id: String) { cancelAutomaticRetry(id); updateRow(id) { it.copy(userPaused = true, problem = null) } }
+    fun resume(id: String) { cancelAutomaticRetry(id); resumeOrRetry(id) }
+    fun retry(id: String) { cancelAutomaticRetry(id); resumeOrRetry(id) }
+    private fun cancelAutomaticRetry(id: String) = synchronized(lock) { retryAttempts -= id; retryJobs.remove(id)?.cancel() }
+    private fun scheduleAutomaticRetry(id: String, attempt: Int) {
+        val job = appScope.launch {
+            delay(DownloadRetryPolicy.delayMs(attempt))
+            val row = synchronized(lock) { rows[id] } ?: return@launch
+            if (row.userPaused || row.owner != owner?.let(::downloadOwnerKey)) return@launch
+            resumeOrRetry(id)
+        }
+        synchronized(lock) { retryJobs.put(id, job)?.cancel() }
+    }
     private fun resumeOrRetry(id: String) {
         appScope.launch { mutationMutex.withLock {
             var row = synchronized(lock) { rows[id] } ?: return@withLock
@@ -309,6 +335,7 @@ class OfflineDownloads internal constructor(
         withContext(Dispatchers.Main.immediate) { applyPolicy(); refresh() }
     }
     fun remove(id: String) {
+        cancelAutomaticRetry(id)
         appScope.launch { mutationMutex.withLock {
             val row = synchronized(lock) { rows[id] } ?: return@withLock
             if (row.owner != owner?.let(::downloadOwnerKey)) return@withLock
@@ -433,7 +460,7 @@ class OfflineDownloads internal constructor(
         if (!hasUsableNetwork()) throw TransferBlocked(if (settings.wifiOnly) "Waiting for Wi-Fi" else "Waiting for connection")
     }
     internal fun checkCapacity(bytes: Long, next: Long) {
-        if (!DownloadPolicy.canWrite(bytes, directory.usableSpace, next, settings.storageLimitBytes))
+        if (!DownloadPolicy.canWrite(bytes, space.allocatableBytes(), next, settings.storageLimitBytes))
             throw TransferBlocked("Not enough download storage")
     }
     /** Predictable queue storage is reserved before accepting another title or body bytes. */
@@ -444,7 +471,7 @@ class OfflineDownloads internal constructor(
             val downloaded = cache?.getCachedBytes(candidate.id, 0, expected) ?: 0
             (expected - downloaded).coerceAtLeast(0)
         }
-        if (!DownloadPolicy.canReserve(cachedBytes(), directory.usableSpace, remaining, settings.storageLimitBytes))
+        if (!DownloadPolicy.canReserve(cachedBytes(), space.allocatableBytes(), remaining, settings.storageLimitBytes))
             throw TransferBlocked("Not enough download storage")
     }
     internal fun cachedBytes() = cache?.cacheSpace ?: 0L
@@ -462,10 +489,16 @@ class OfflineDownloads internal constructor(
     internal fun pauseForServiceTimeout() {
         val activeIds = manager?.currentDownloads?.map { it.request.id }?.toSet().orEmpty()
         synchronized(lock) { rows.replaceAll { id, row -> if (id in activeIds && !row.userPaused) row.copy(userPaused = true,
-            problem = "Android paused background downloads. Tap Resume to continue.") else row } }
-        runBlocking(Dispatchers.IO) { runCatching { synchronized(lock) { persistLocked() } } }
+            problem = DownloadErrors.SERVICE_TIMEOUT) else row } }
+        // Android 15 limits dataSync foreground services to 6 hours per 24h. Persist off the main thread.
+        persistAsync()
         manager?.pauseDownloads()
         applyPolicy(); refresh()
+    }
+    /** Backfill a legacy episode row's series name (metadata only; never touches transfer state). */
+    fun updateSeriesTitle(id: String, seriesTitle: String) {
+        val clean = seriesTitle.trim().take(200).takeIf { it.isNotEmpty() } ?: return
+        updateRow(id) { row -> if (row.title.seriesTitle == null) row.copy(title = row.title.copy(seriesTitle = clean)) else row }
     }
     private fun updateRow(id: String, transform: (StoredDownload) -> StoredDownload) {
         appScope.launch { mutationMutex.withLock {
@@ -573,7 +606,7 @@ class OfflineDownloads internal constructor(
                     }, offlineResumeMs = row.positionMs)
             }
             if (refreshGeneration.get() == generation && owner?.let(::downloadOwnerKey) == selected) _library.value = DownloadLibrary(items, settings,
-                initialized = initialized, ownerKey = selected, usedBytes = cachedBytes(), freeBytes = directory.usableSpace,
+                initialized = initialized, ownerKey = selected, usedBytes = cachedBytes(), freeBytes = space.allocatableBytes(),
                 message = initializationFailure)
         }
     }

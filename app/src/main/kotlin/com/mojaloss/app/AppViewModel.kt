@@ -92,6 +92,12 @@ class AppViewModel(
     val homeResume = _homeResume.asStateFlow()
     private val _platforms = MutableStateFlow(PlatformCollectionsState())
     val platforms = _platforms.asStateFlow()
+    private val _streamingPlatforms = MutableStateFlow(StreamingPlatformsState())
+    val streamingPlatforms = _streamingPlatforms.asStateFlow()
+    private val _platformTitles = MutableStateFlow(StreamingPlatformTitlesState())
+    val platformTitles = _platformTitles.asStateFlow()
+    private var streamingPlatformsJob: Job? = null
+    private var platformTitlesJob: Job? = null
     private val _platformPreview = MutableStateFlow(PlatformPreviewState())
     val platformPreview = _platformPreview.asStateFlow()
     private var platformVersion = 0L
@@ -578,6 +584,82 @@ class AppViewModel(
             }
         }
     }
+    private val _siteToday = MutableStateFlow(SiteTodayState())
+    val siteToday = _siteToday.asStateFlow()
+    private var siteTodayJob: Job? = null
+    /** Public site feed (New today / 4K); the repository never polls more than once per 15 minutes. */
+    fun loadSiteToday(force: Boolean = false) {
+        val scope = currentScope() ?: return
+        if (siteTodayJob?.isActive == true) return
+        if (!force && _siteToday.value.status == ContentStatus.READY) return
+        if (_siteToday.value.entries.isEmpty()) _siteToday.value = SiteTodayState(ContentStatus.LOADING)
+        siteTodayJob = viewModelScope.launch {
+            val result = runCatching { repository.siteToday(force) }.getOrNull()
+            if (currentScope() != scope) return@launch
+            _siteToday.value = when (result) {
+                is OperationResult.Success -> SiteTodayState(ContentStatus.READY, result.value)
+                else -> SiteTodayState(ContentStatus.ERROR, _siteToday.value.entries, "The server took too long. Other rows are fine.")
+            }
+        }
+    }
+
+    /** Website platform row; hidden on empty or error (never blocks Home). */
+    fun loadStreamingPlatforms(force: Boolean = false) {
+        val scope = currentScope() ?: return
+        if (streamingPlatformsJob?.isActive == true) return
+        if (!force && _streamingPlatforms.value.status == ContentStatus.READY && _streamingPlatforms.value.platforms.isNotEmpty()) return
+        streamingPlatformsJob = viewModelScope.launch {
+            val result = runCatching { repository.streamingPlatforms(force) }.getOrNull()
+            if (currentScope() != scope) return@launch
+            _streamingPlatforms.value = when (result) {
+                is OperationResult.Success -> StreamingPlatformsState(ContentStatus.READY, result.value)
+                else -> StreamingPlatformsState(ContentStatus.ERROR, _streamingPlatforms.value.platforms)
+            }
+        }
+    }
+
+    private val _platformFilters = MutableStateFlow<Map<Long, PlatformFilter>>(emptyMap())
+    /** Filter/sort choice per platform, kept for this app session. */
+    val platformFilters = _platformFilters.asStateFlow()
+    fun setPlatformFilter(platformId: Long, filter: PlatformFilter) { _platformFilters.value = _platformFilters.value + (platformId to filter) }
+
+    /** Loads movies and series pages together (bounded) so All/Movies/Series and filters work client-side. */
+    fun loadPlatformTitles(platformId: Long, more: Boolean = false, force: Boolean = false) {
+        val scope = currentScope() ?: return
+        val current = _platformTitles.value
+        val same = current.platformId == platformId
+        if (platformTitlesJob?.isActive == true && same && !force) return
+        if (!more && !force && same && current.status == ContentStatus.READY) return
+        if (more && (!same || (current.moviesNext == null && current.seriesNext == null))) return
+        platformTitlesJob?.cancel()
+        val base = if (more && same) current else StreamingPlatformTitlesState(platformId)
+        _platformTitles.value = if (more) base.copy(loadingMore = true, message = null) else base
+        platformTitlesJob = viewModelScope.launch {
+            var state = base
+            var failure: String? = null
+            var rounds = 0
+            val before = state.movies.size + state.series.size
+            // Matches can be sparse; keep paging (max 3 rounds) until something new arrives.
+            while (rounds < 3 && (state.moviesNext != null || state.seriesNext != null) && state.movies.size + state.series.size - before < 12) {
+                for (kind in listOf(MediaKind.MOVIE, MediaKind.SERIES)) {
+                    val page = (if (kind == MediaKind.MOVIE) state.moviesNext else state.seriesNext) ?: continue
+                    when (val r = repository.streamingPlatformTitles(platformId, kind, page)) {
+                        is OperationResult.Success -> state = if (kind == MediaKind.MOVIE)
+                            state.copy(movies = (state.movies + r.value.titles).distinctBy { it.id }, moviesNext = r.value.nextPage)
+                            else state.copy(series = (state.series + r.value.titles).distinctBy { it.id }, seriesNext = r.value.nextPage)
+                        is OperationResult.Failure -> failure = r.message
+                    }
+                }
+                if (failure != null) break
+                rounds++
+            }
+            if (currentScope() != scope) return@launch
+            val empty = state.movies.isEmpty() && state.series.isEmpty()
+            _platformTitles.value = state.copy(status = if (failure != null && empty) ContentStatus.ERROR else ContentStatus.READY,
+                loadingMore = false, message = failure)
+        }
+    }
+
     fun loadPlatforms(force: Boolean = false) {
         val scope = currentScope() ?: return
         if (platformJob?.isActive == true && !force) return
@@ -998,6 +1080,24 @@ class AppViewModel(
     fun resumeDownload(id: String) { offlineDownloads?.resume(id) }
     fun retryDownload(id: String) { offlineDownloads?.retry(id) }
     fun removeDownload(id: String) { offlineDownloads?.remove(id) }
+    private val seriesBackfillTried = mutableSetOf<String>()
+    /** Legacy rows lack a series name; look it up once per series when connected. Failures fall back to "Unknown series". */
+    fun backfillDownloadSeriesNames() {
+        val engine = offlineDownloads ?: return
+        if (repository.session.value !is SessionState.Connected) return
+        val missing = engine.library.value.items.filter { it.title.kind == MediaKind.EPISODE && it.title.seriesTitle == null }
+            .groupBy { it.title.seriesId ?: "episode:${it.title.id}" }.filterKeys { seriesBackfillTried.add(it) }
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            missing.forEach { (key, rows) ->
+                val name = runCatching {
+                    val lookup = if (key.startsWith("episode:")) repository.details(rows.first().title.id) else repository.details(key)
+                    (lookup as? OperationResult.Success)?.value?.let { if (it.kind == MediaKind.SERIES) it.title else it.seriesTitle }
+                }.getOrNull()
+                if (name.isNullOrBlank()) seriesBackfillTried.remove(key) else rows.forEach { engine.updateSeriesTitle(it.id, name) }
+            }
+        }
+    }
 
     fun requestDownload(title: MediaTitle) {
         val engine = offlineDownloads ?: run { postNotice("Downloads are not available in this preview."); return }
@@ -1229,6 +1329,8 @@ class AppViewModel(
         else activePlaybackId?.let { play(it, fromStart = true) }
     }
 
+    /** Approve another device's Quick Connect code; called only after the user confirms. */
+    suspend fun approveDevice(code: String): ApproveResult = if (currentScope() == null) ApproveResult.Failed("Sign in first.") else repository.approveQuickConnect(code)
     fun connectQuick(url: String) { viewModelScope.launch { repository.connectQuickConnect(url) } }
     fun connectPassword(url: String, user: String, password: String) {
         viewModelScope.launch { repository.connectPassword(url, user, password) }

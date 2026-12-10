@@ -16,24 +16,24 @@ class UpdateManifestTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.apk = self.root / "MojaLoss-Sage-0.1.11-debug.apk"
+        self.apk = self.root / "MojaLoss-0.1.24-release.apk"
         self.apk.write_bytes(b"local metadata fixture; not an Android package")
         self.notes = self.root / "notes.txt"
         self.notes.write_text("Fixture release notes", encoding="utf-8")
         self.output = self.root / "update.json"
-        self.args = argparse.Namespace(apk=self.apk, version_code=12, version_name="0.1.11", min_sdk=26,
-            application_id=manifest.APPLICATION_ID, installed_version_code=11,
+        self.args = argparse.Namespace(apk=self.apk, version_code=25, version_name="0.1.24", min_sdk=26,
+            application_id=manifest.APPLICATION_ID, installed_version_code=24,
             verified_certificate_sha256=manifest.CERTIFICATE_SHA256,
             expected_sha256=hashlib.sha256(self.apk.read_bytes()).hexdigest())
 
     def fields(self):
         size, digest = manifest.verified_identity(self.args)
-        return dict(versionCode=12, versionName="0.1.11", minSdk=26, applicationId=manifest.APPLICATION_ID,
+        return dict(versionCode=25, versionName="0.1.24", minSdk=26, applicationId=manifest.APPLICATION_ID,
             assetName=self.apk.name, size=size, sha256=digest, notes="Fixture release notes")
 
     def cli(self):
-        return ["--apk", str(self.apk), "--version-code", "12", "--version-name", "0.1.11", "--min-sdk", "26",
-            "--application-id", manifest.APPLICATION_ID, "--installed-version-code", "11",
+        return ["--apk", str(self.apk), "--version-code", "25", "--version-name", "0.1.24", "--min-sdk", "26",
+            "--application-id", manifest.APPLICATION_ID, "--installed-version-code", "24",
             "--verified-certificate-sha256", manifest.CERTIFICATE_SHA256,
             "--expected-sha256", self.args.expected_sha256]
 
@@ -50,40 +50,54 @@ class UpdateManifestTest(unittest.TestCase):
 
     def test_wrong_package_signer_filename_version_and_downgrade_are_rejected(self):
         for field, value in [("application_id", "com.other.app"), ("verified_certificate_sha256", "b" * 64),
-                ("version_code", 11), ("version_code", 2_147_483_648), ("version_name", "preview"), ("min_sdk", 25)]:
+                ("version_code", 24), ("version_code", 2_147_483_648), ("version_name", "preview"), ("min_sdk", 25)]:
             with self.subTest(field=field, value=value):
                 args = argparse.Namespace(**vars(self.args))
                 setattr(args, field, value)
                 with self.assertRaises(manifest.InvalidRelease):
                     manifest.verified_identity(args)
-        self.apk.rename(self.root / "renamed.apk")
-        self.args.apk = self.root / "renamed.apk"
-        with self.assertRaises(manifest.InvalidRelease):
-            manifest.verified_identity(self.args)
+        for bad_name in ["renamed.apk", "MojaLoss-0.1.24-debug.apk", "MojaLoss-Sage-0.1.24-debug.apk"]:
+            with self.subTest(filename=bad_name):
+                candidate = self.root / bad_name
+                candidate.write_bytes(self.apk.read_bytes())
+                args = argparse.Namespace(**vars(self.args))
+                args.apk = candidate
+                with self.assertRaises(manifest.InvalidRelease):
+                    manifest.verified_identity(args)
 
-    def test_rebuild_identity_is_pinned_and_original_package_or_signer_rejected(self):
-        self.assertEqual("com.mojaloss.android.rebuild", manifest.APPLICATION_ID)
+    def test_release_identity_is_pinned_and_non_release_packages_or_untrusted_signers_rejected(self):
+        self.assertEqual("com.mojaloss.android", manifest.APPLICATION_ID)
         self.assertEqual("3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6",
                          manifest.CERTIFICATE_SHA256)
+        self.assertEqual("abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a",
+                         manifest.INTERIM_CERTIFICATE_SHA256)
+        self.assertEqual(frozenset({manifest.CERTIFICATE_SHA256, manifest.INTERIM_CERTIFICATE_SHA256}),
+                         manifest.TRUSTED_SIGNERS)
+        interim_args = argparse.Namespace(**vars(self.args))
+        interim_args.verified_certificate_sha256 = manifest.INTERIM_CERTIFICATE_SHA256
+        manifest.verified_identity(interim_args)
         for field, value in [
                 ("application_id", "com.mojaloss.android.debug"),
+                ("application_id", "com.mojaloss.android.rebuild"),
                 ("verified_certificate_sha256", "dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1")]:
-            with self.subTest(field=field):
+            with self.subTest(field=field, value=value):
                 args = argparse.Namespace(**vars(self.args))
                 setattr(args, field, value)
                 with self.assertRaises(manifest.InvalidRelease):
                     manifest.verified_identity(args)
 
-    def test_manifest_for_original_package_is_rejected_under_rebuild_identity(self):
+    def test_manifest_for_non_release_package_is_rejected(self):
         size, digest = manifest.verified_identity(self.args)
-        fields = self.fields()
-        fields["applicationId"] = "com.mojaloss.android.debug"
-        with self.assertRaises(manifest.InvalidRelease):
-            manifest.validate_fields(fields, self.args, size, digest)
+        for bad_id in ("com.mojaloss.android.debug", "com.mojaloss.android.rebuild"):
+            with self.subTest(applicationId=bad_id):
+                fields = self.fields()
+                fields["applicationId"] = bad_id
+                with self.assertRaises(manifest.InvalidRelease):
+                    manifest.validate_fields(fields, self.args, size, digest)
 
     def test_metadata_types_unknown_fields_wrong_values_and_oversized_notes_fail(self):
         size, digest = manifest.verified_identity(self.args)
-        for field, value in [("versionCode", "12"), ("versionCode", True), ("size", size + 1),
+        for field, value in [("versionCode", "25"), ("versionCode", True), ("size", size + 1),
                 ("sha256", "b" * 64), ("notes", "x" * 20_001), ("downloadUrl", "https://evil.example")]:
             with self.subTest(field=field):
                 fields = self.fields()

@@ -1,5 +1,9 @@
 package com.mojaloss.app.feature.ui
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
@@ -147,10 +151,10 @@ fun TitleScreen(
             if (section.hasMoreSeasons && !section.isLoadingMoreSeasons && section.seasonStatus == ContentStatus.READY && onSeasonLoadMore != null)
                 add(CustomAccessibilityAction("Load next seasons") { onSeasonLoadMore(); true })
         }
-    }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(key = "back") { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ArrowBack, "Back", tint = MojaLossColors.Forest) }
-            Text(if (title.kind == MediaKind.SERIES) "Series" else "Title details", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
+    }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // v4: Back floats over the full-bleed hero (drawn above it), no "Title details" label.
+        item(key = "back") { Box(Modifier.fillMaxWidth().zIndex(2f).height(0.dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
+            IconButton(onClick = onBack, modifier = Modifier.padding(top = 12.dp).v4Round(onArt = true)) { Icon(Icons.Outlined.ArrowBack, "Back", Modifier.size(20.dp), tint = Color.White) }
         } }
         item(key = "artwork") {
             DetailArtworkCard(title, selectedEpisode, favorite, primaryLabel, primaryEnabled,
@@ -202,7 +206,7 @@ fun TitleScreen(
                     ContentStatus.READY -> Unit
                 }
                 if (section.seasons.isNotEmpty()) LazyRow(state = seasonRowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listItems(section.seasons, key = { it.id }) { option -> DetailArrival("season:${option.id}", Modifier) {
+                    listItems(section.seasons, key = { it.id }) { option -> DetailArrival("season:${option.id}", fillWidth = false) {
                         SelectionChip(option.name.ifBlank { option.number?.let { "Season $it" } ?: "Episodes" }, option.id == selectedSeason?.id) {
                             previewSeason = option.id; selectedEpisodeId = null; onSelectSeason(option)
                         }
@@ -272,8 +276,9 @@ private fun DetailArtworkCard(
     val primaryDescription = "$primaryLabel ${current.title}"
     val hasTrailer = title.trailerVideoId?.matches(Regex("[A-Za-z0-9_-]{11}")) == true
     val verticalActions = LocalDensity.current.fontScale >= 1.5f
-    GlassSurface(Modifier.fillMaxWidth().testTag("details-artwork"), 22.dp, functionalBorder = true) {
-        BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(PhotoScrim)) {
+    // v4 full-bleed hero: escapes the list's 12 dp side padding, no card frame.
+    Box(Modifier.fullBleed(12.dp).testTag("details-artwork")) {
+        BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)).background(PhotoScrim)) {
             val artworkWidth = maxWidth
             // Only the visible photo opening and actual title/actions size this card.
             // The separately measured background keeps its crop as text grows, without
@@ -295,7 +300,7 @@ private fun DetailArtworkCard(
                         .semantics { contentDescription = "Artwork for ${current.title}" })
                     Column(Modifier.fillMaxWidth().padding(12.dp).testTag("details-action-overlay"),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(title.title, style = MaterialTheme.typography.headlineSmall, color = Color.White,
+                        Text(title.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("details-title").semantics { heading() })
                         Text(listOfNotNull(if (title.isUpcoming) "Upcoming" else null, title.year?.toString(),
                             title.genre.takeIf(String::isNotBlank), durationLabel(title.runtimeMs).takeIf(String::isNotBlank)).joinToString(" · "),
@@ -315,14 +320,14 @@ private fun DetailArtworkCard(
                             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             PhotoSaveButton(favorite, canSave, onSave, title.title)
                             downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
-                                downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
+                                downloads[target.id], { download(target) }, preparing = target.id in downloadPreparing, onArtwork = true) } }
                             if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
                         } else if (verticalActions) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (inlinePlayer == null) PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.fillMaxWidth())
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 PhotoSaveButton(favorite, canSave, onSave, title.title)
                                 downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
-                                    downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
+                                    downloads[target.id], { download(target) }, preparing = target.id in downloadPreparing, onArtwork = true) } }
                                 if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
                             }
                         } else {
@@ -330,7 +335,7 @@ private fun DetailArtworkCard(
                                 if (inlinePlayer == null) PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.weight(1f))
                                 PhotoSaveButton(favorite, canSave, onSave, title.title)
                                 downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
-                                    downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
+                                    downloads[target.id], { download(target) }, preparing = target.id in downloadPreparing, onArtwork = true) } }
                             }
                             if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
                         }
@@ -444,7 +449,7 @@ private fun EpisodeRow(
             Spacer(Modifier.width(8.dp))
             // The row itself remains the play action. Its independent download button consumes
             // its own touch, so saving an episode cannot also start playback.
-            if (onDownload != null) DownloadControl(episode, item, downloadPreparing, { onDownload() })
+            if (onDownload != null) DownloadControl(episode, item, { onDownload() }, preparing = downloadPreparing)
             else if (preparing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             else Icon(when { !actionable -> Icons.Outlined.Lock; selected -> Icons.Outlined.CheckCircleOutline; else -> Icons.Outlined.PlayCircleOutline },
                 null, Modifier.size(24.dp), tint = MojaLossColors.Forest)
@@ -500,9 +505,9 @@ private fun ObserveEpisodeDemand(state: LazyListState, scopeKey: String, episode
 }
 
 @Composable
-private fun DetailArrival(key: String, modifier: Modifier = Modifier.fillMaxWidth(), content: @Composable () -> Unit) {
+private fun DetailArrival(key: String, modifier: Modifier = Modifier, fillWidth: Boolean = true, content: @Composable () -> Unit) {
     val motion = LocalMotionPolicy.current
-    Box(modifier.motionArrival(key, motion)) { content() }
+    Box((if (fillWidth) modifier.fillMaxWidth() else modifier).motionArrival(key, motion)) { content() }
 }
 
 @Composable
@@ -546,4 +551,12 @@ private fun CastSkeletons() {
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(2) { DetailSkeleton(Modifier.width(116.dp).height(156.dp)) }
     }
+}
+
+
+/** Widen a list item past symmetric horizontal content padding. */
+private fun Modifier.fullBleed(side: androidx.compose.ui.unit.Dp) = this.layout { m, c ->
+    val extra = (side * 2).roundToPx()
+    val p = m.measure(c.copy(minWidth = c.maxWidth + extra, maxWidth = c.maxWidth + extra))
+    layout(c.maxWidth, p.height) { p.place(-side.roundToPx(), 0) }
 }

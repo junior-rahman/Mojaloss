@@ -1,5 +1,8 @@
 package com.mojaloss.app.feature.player
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.SignalCellularAlt1Bar
+import androidx.compose.material.icons.outlined.CloudOff
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -11,6 +14,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -112,6 +117,9 @@ import com.mojaloss.core.model.PlaybackPhase
 import com.mojaloss.core.model.PlaybackSnapshot
 import com.mojaloss.core.model.TrackOption
 import com.mojaloss.core.player.Media3MainPlayerController
+import com.mojaloss.core.ui.v4Round
+import com.mojaloss.core.ui.v4ChipColors
+import com.mojaloss.core.ui.V4Title
 import com.mojaloss.core.ui.motion.LocalMotionPolicy
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -133,6 +141,7 @@ fun MainPlayerScreen(
     onFullscreenChanged: ((Boolean) -> Unit)? = null,
     retainedSurface: RetainedPlayerSurface? = null,
     lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current,
+    onDownloadSuggested: (() -> Unit)? = null,
 ) {
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
     val audio by controller.audioOptions.collectAsStateWithLifecycle()
@@ -167,6 +176,7 @@ fun MainPlayerScreen(
             // pause/reprepare the retained controller or close a supplied surface.
         }
     }
+    Box(Modifier.fillMaxSize()) {
     MainPlayerContent(
         title = controller.mediaTitle, snapshot = snapshot, audio = audio, subtitles = subtitles,
         canSeek = controller.exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
@@ -204,6 +214,9 @@ fun MainPlayerScreen(
             )
         }
     )
+    StreamingStatusOverlay(snapshot, onDownload = onDownloadSuggested?.let { download -> { download(); controller.consumeDownloadSuggestion() } },
+        onDismiss = controller::consumeDownloadSuggestion, modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
+    }
 }
 
 private enum class GestureAxis { SEEK, BRIGHTNESS, VOLUME }
@@ -463,7 +476,7 @@ internal fun MainPlayerContent(
                 }
                 if (showControls) {
                     val backButton: @Composable () -> Unit = {
-                        IconButton(onClick = leavePresentation) {
+                        IconButton(onClick = leavePresentation, modifier = Modifier.v4Round(onArt = true)) {
                             Icon(if (fullscreen && onFullscreenChanged != null) Icons.Outlined.FullscreenExit else Icons.Outlined.ArrowBack,
                                 if (fullscreen && onFullscreenChanged != null) "Exit full screen"
                                 else if (fullscreen) "Back to title" else "Close video", tint = Color.White)
@@ -471,7 +484,7 @@ internal fun MainPlayerContent(
                     }
                     val lockButton: @Composable () -> Unit = {
                         val lockEnabled = snapshot.phase != PlaybackPhase.ERROR && snapshot.phase != PlaybackPhase.ENDED
-                        IconButton(enabled = lockEnabled,
+                        IconButton(enabled = lockEnabled, modifier = Modifier.v4Round(onArt = true),
                             onClick = { preview = null; shortFeedback = null; gestureActive = false; dragPosition = null; locked = true; optionsOpen = false }) {
                             Icon(Icons.Outlined.Lock, "Lock controls", tint = Color.White.copy(alpha = if (lockEnabled) 1f else .4f))
                         }
@@ -489,7 +502,7 @@ internal fun MainPlayerContent(
                         }
                     }
                     val optionsButton: @Composable () -> Unit = {
-                        IconButton(onClick = { reveal(); optionsOpen = true }) {
+                        IconButton(onClick = { reveal(); optionsOpen = true }, modifier = Modifier.v4Round(onArt = true)) {
                             Icon(Icons.Outlined.Settings, "Playback options", tint = Color.White)
                         }
                     }
@@ -515,7 +528,7 @@ internal fun MainPlayerContent(
                         val active = snapshot.phase == PlaybackPhase.PLAYING || snapshot.phase == PlaybackPhase.BUFFERING
                         val playEnabled = snapshot.phase !in listOf(PlaybackPhase.IDLE, PlaybackPhase.PREPARING)
                         IconButton(onClick = { reveal(); onPlayPause() }, enabled = playEnabled,
-                            modifier = Modifier.size(if (compact) 48.dp else 64.dp)) {
+                            modifier = Modifier.size(if (compact) 48.dp else 76.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White.copy(alpha = .16f)).border(.75.dp, Color.White.copy(alpha = .3f), androidx.compose.foundation.shape.CircleShape)) {
                             Icon(if (active) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                 if (active) "Pause" else if (snapshot.phase == PlaybackPhase.ENDED) "Play again" else "Play",
                                 Modifier.size(if (compact) 32.dp else 40.dp), tint = Color.White.copy(alpha = if (playEnabled) 1f else .4f))
@@ -528,7 +541,7 @@ internal fun MainPlayerContent(
                         Slider(value = displayedPosition, onValueChange = { controlsVisible = true; dragPosition = it }, valueRange = 0f..duration,
                             onValueChangeFinished = { dragPosition?.let { if (seekEnabled) onSeek(it.toLong()) }; dragPosition = null; reveal() },
                             enabled = seekEnabled, colors = SliderDefaults.colors(thumbColor = Color.White,
-                                activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .35f)),
+                                activeTrackColor = com.mojaloss.core.ui.V4.Mint, inactiveTrackColor = Color.White.copy(alpha = .25f)),
                             thumb = { Box(Modifier.size(12.dp).background(Color.White, CircleShape)) },
                             track = {
                                 Box(Modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = .35f), CircleShape)) {
@@ -725,7 +738,7 @@ internal fun MainPlayerContent(
             if (fullscreen) ImmersivePlayerSheetWindow()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Playback options", style = MaterialTheme.typography.titleLarge)
+                com.mojaloss.core.ui.V4Title("Playback options")
                 if (episodeNavigation.currentId == snapshot.mediaId && episodeNavigation.currentId != null) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = { optionsOpen = false; onPreviousEpisode() },
@@ -794,7 +807,8 @@ private fun <T> ValueChooser(label: String, options: List<T>, selectedValue: T, 
             .semantics { stateDescription = if (expanded) "Choices expanded" else "Choices collapsed" }) { Text(label) }
         if (expanded) Column(Modifier.fillMaxWidth().selectableGroup()) {
             options.forEach { option ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (option == selectedValue) com.mojaloss.core.ui.MojaLossColors.Sage.copy(alpha = .5f) else Color.Transparent)
                     .selectable(selected = option == selectedValue, role = Role.RadioButton,
                         onClick = { onSelected(option); expanded = false }).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -890,3 +904,34 @@ internal fun spokenTime(ms: Long): String {
 
 internal fun shouldAutoHideControls(overlay: Boolean, phase: PlaybackPhase, optionsOpen: Boolean, scrubbing: Boolean, accessibilityEnabled: Boolean): Boolean =
     overlay && phase == PlaybackPhase.PLAYING && !optionsOpen && !scrubbing && !accessibilityEnabled
+
+/** Subtle connection status: "Offline — playing buffered 42s" and the slow-network download offer. */
+@Composable
+private fun StreamingStatusOverlay(snapshot: com.mojaloss.core.model.PlaybackSnapshot, onDownload: (() -> Unit)?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (snapshot.waitingForNetwork) Row(Modifier.testTag("player-offline-indicator").clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .6f))
+            .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.CloudOff, null, Modifier.size(16.dp), tint = com.mojaloss.core.ui.V4.Mint)
+            Text("  " + offlineStatusText(snapshot.bufferedAheadMs) + " · resumes automatically", style = MaterialTheme.typography.labelMedium, color = Color.White)
+        }
+        if (snapshot.suggestDownload && onDownload != null) com.mojaloss.core.ui.GlassSurface(Modifier.testTag("player-download-suggestion"), cornerRadius = 16.dp) {
+            Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.SignalCellularAlt1Bar, null, tint = com.mojaloss.core.ui.MojaLossColors.Ink)
+                Column(Modifier.weight(1f, fill = false).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text("Slow connection", style = MaterialTheme.typography.labelLarge, color = com.mojaloss.core.ui.MojaLossColors.Ink)
+                    Text("Download this to watch smoothly.", style = MaterialTheme.typography.labelMedium, color = com.mojaloss.core.ui.MojaLossColors.SecondaryInk) }
+                com.mojaloss.core.ui.ForestButton("Download", onDownload)
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+            }
+        }
+    }
+}
+
+internal fun offlineStatusText(bufferedAheadMs: Long): String {
+    val seconds = bufferedAheadMs / 1000
+    return when {
+        seconds <= 0 -> "Offline — waiting for connection"
+        seconds < 60 -> "Offline — playing buffered ${seconds}s"
+        else -> "Offline — playing buffered ${seconds / 60}m ${seconds % 60}s"
+    }
+}

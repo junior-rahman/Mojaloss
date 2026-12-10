@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,19 +43,45 @@ fun DownloadsScreen(
     onPause: (DownloadItem) -> Unit, onResume: (DownloadItem) -> Unit,
     onRetry: (DownloadItem) -> Unit, onRemove: (DownloadItem) -> Unit,
     onSettings: (DownloadSettings) -> Unit, onRetryLibrary: (() -> Unit)? = null,
+    notificationsBlocked: Boolean = false, onOpenNotificationSettings: (() -> Unit)? = null,
 ) {
     val motion = LocalMotionPolicy.current
     val owned = library.items.filter { library.ownerKey != null && it.ownerKey == library.ownerKey }
     var settingsOpen by remember(library.ownerKey) { mutableStateOf(false) }
     var pendingRemoval by remember(library.ownerKey) { mutableStateOf<DownloadItem?>(null) }
     var clearAll by remember(library.ownerKey) { mutableStateOf(false) }
+    var collapsed by remember(library.ownerKey) { mutableStateOf(setOf<String>()) }
+    var pendingSeriesRemoval by remember(library.ownerKey) { mutableStateOf<DownloadSeries?>(null) }
+    var undoPending by remember(library.ownerKey) { mutableStateOf(setOf<String>()) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val currentRemove by rememberUpdatedState(onRemove)
+    fun swipeRemove(item: DownloadItem) {
+        undoPending = undoPending + item.id
+        scope.launch {
+            val result = snackbar.showSnackbar("Removed ${if (item.title.kind == MediaKind.EPISODE) episodeLabel(item.title) else item.title.title}",
+                actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (result != SnackbarResult.ActionPerformed) currentRemove(item)
+            undoPending = undoPending - item.id
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("downloads-screen")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ArrowBack, "Back to Home") }
-            Text("Downloads", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = { settingsOpen = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Tune, "Download settings") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.ArrowBack, "Back to Home", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
+            com.mojaloss.core.ui.V4Title("Downloads", Modifier.weight(1f).padding(start = 12.dp))
+            IconButton(onClick = { settingsOpen = true }, modifier = Modifier.v4Round()) { Icon(Icons.Outlined.Tune, "Download settings", Modifier.size(20.dp), tint = MojaLossColors.Ink) }
         }
         LazyColumn(Modifier.fillMaxSize().testTag("downloads-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (notificationsBlocked) item(key = "notifications-blocked") {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MojaLossColors.SurfaceHigh)
+                    .padding(horizontal = 12.dp, vertical = 8.dp).testTag("notifications-blocked"), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.NotificationsOff, null, Modifier.size(24.dp), tint = MojaLossColors.Forest) // decorative: text below says it
+                    Text("Notifications are off, so download progress and errors only show here.",
+                        Modifier.weight(1f).padding(horizontal = 12.dp), color = MojaLossColors.SecondaryInk)
+                    onOpenNotificationSettings?.let { open -> TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) { Text("Settings") } }
+                }
+            }
             item(key = "storage") { StorageSummary(library.usedBytes, library.settings.storageLimitBytes, library.freeBytes) }
             if (!library.message.isNullOrBlank()) item(key = "library-message") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -71,17 +98,42 @@ fun DownloadsScreen(
                     Text("Download a movie or episode from its page. Finished downloads play here without internet.", color = MojaLossColors.SecondaryInk)
                 }
             }
-            items(owned, key = { it.id }) { item ->
-                DownloadRow(item, { onPlay(item) }, { onPause(item) }, { onResume(item) }, { onRetry(item) }, { pendingRemoval = item },
-                    Modifier.animateItem(fadeInSpec = if (motion.animationsEnabled) tween(motion.pageDurationMillis) else null,
-                        placementSpec = null, fadeOutSpec = null))
+            val visible = owned.filter { it.id !in undoPending }
+            val groups = groupDownloads(visible)
+            if (groups.series.isNotEmpty()) item(key = "series-label") { com.mojaloss.core.ui.V4SectionLabel("Series · ${groups.series.size}") }
+            groups.series.forEach { series ->
+                val open = series.key !in collapsed
+                item(key = "series-${series.key}") {
+                    SeriesHeader(series, open, { collapsed = if (open) collapsed + series.key else collapsed - series.key }, { pendingSeriesRemoval = series })
+                }
+                if (open) series.seasons.forEach { season ->
+                    item(key = "season-${series.key}-${season.number}") {
+                        Text(season.label, style = MaterialTheme.typography.labelMedium, color = MojaLossColors.Forest, modifier = Modifier.padding(start = 12.dp))
+                    }
+                    items(season.episodes, key = { it.id }) { item -> SwipeRow(item, ::swipeRemove) {
+                        DownloadRow(item, { onPlay(item) }, { onPause(item) }, { onResume(item) }, { onRetry(item) }, { pendingRemoval = item })
+                    } }
+                }
             }
+            if (groups.movies.isNotEmpty()) item(key = "movies-label") { com.mojaloss.core.ui.V4SectionLabel("Movies · ${groups.movies.size}") }
+            items(groups.movies, key = { it.id }) { item -> SwipeRow(item, ::swipeRemove) {
+                DownloadRow(item, { onPlay(item) }, { onPause(item) }, { onResume(item) }, { onRetry(item) }, { pendingRemoval = item },
+                    Modifier.animateItem(fadeInSpec = if (motion.animationsEnabled) tween(motion.pageDurationMillis) else null, placementSpec = null, fadeOutSpec = null))
+            } }
             if (owned.isNotEmpty()) item(key = "clear") {
                 TextButton(onClick = { clearAll = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove all downloads", color = MojaLossColors.Error) }
             }
             item(key = "private-note") { Text("Saved on this device for this account.", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
         }
     }
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+    }
+    pendingSeriesRemoval?.let { series -> AlertDialog(
+        onDismissRequest = { pendingSeriesRemoval = null }, title = { Text("Remove ${series.name}?") },
+        text = { Text("All ${series.count} downloaded ${if (series.count == 1) "episode" else "episodes"} (${formatBytes(series.totalBytes)}) will be removed from this device.") },
+        confirmButton = { TextButton(onClick = { series.episodes.forEach(onRemove); pendingSeriesRemoval = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove series", color = MojaLossColors.Error) } },
+        dismissButton = { TextButton(onClick = { pendingSeriesRemoval = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep") } },
+    ) }
     if (settingsOpen) DownloadSettingsSheet(library.settings, onSettings) { settingsOpen = false }
     pendingRemoval?.let { item -> AlertDialog(
         onDismissRequest = { pendingRemoval = null }, title = { Text("Remove download?") },
@@ -97,14 +149,27 @@ fun DownloadsScreen(
 
 @Composable
 private fun StorageSummary(usedBytes: Long, quota: Long, freeBytes: Long?) {
-    Column(Modifier.fillMaxWidth().testTag("download-storage"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("${downloadSize(usedBytes)} used", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            Text("${downloadSize(quota)} limit", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
+    val fraction = if (quota > 0) (usedBytes.toFloat() / quota).coerceIn(0f, 1f) else 0f
+    val ring = MojaLossColors.Forest; val track = MojaLossColors.Ink.copy(alpha = .1f)
+    GlassSurface(Modifier.fillMaxWidth().testTag("download-storage").semantics(mergeDescendants = true) {
+        contentDescription = "${downloadSize(usedBytes)} used of ${downloadSize(quota)} limit" + (freeBytes?.takeIf { it >= 0 }?.let { ", ${downloadSize(it)} free on device" } ?: "")
+    }) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                    val sw = 7.dp.toPx(); val st = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    val inset = sw / 2; val sz = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw); val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+                    drawArc(track, 0f, 360f, false, tl, sz, style = st)
+                    if (fraction > 0f) drawArc(ring, -90f, 360f * fraction.coerceAtLeast(.02f), false, tl, sz, style = st)
+                }
+                Text("${(fraction * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.Ink)
+            }
+            Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${downloadSize(usedBytes)} used", style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink)
+                Text("${downloadSize(quota)} limit", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
+                freeBytes?.takeIf { it >= 0 }?.let { Text("${downloadSize(it)} free on device", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
+            }
         }
-        LinearProgressIndicator(progress = { if (quota > 0) (usedBytes.toFloat() / quota).coerceIn(0f, 1f) else 0f },
-            Modifier.fillMaxWidth().height(3.dp), color = MojaLossColors.Forest, trackColor = MojaLossColors.SurfaceHigh)
-        freeBytes?.takeIf { it >= 0 }?.let { Text("${downloadSize(it)} free on device", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk) }
     }
 }
 
@@ -118,7 +183,7 @@ private fun DownloadRow(item: DownloadItem, onPlay: () -> Unit, onPause: () -> U
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // The transfer index deliberately contains no remote artwork/authorization.
                 // Do not request poster URLs from an offline page or leak headers to Coil.
-                val label = item.title.title
+                val label = if (item.title.kind == MediaKind.EPISODE) episodeLabel(item.title) else item.title.title
                 Row(Modifier.weight(1f).motionPressFeedback(interactions, motion).clip(RoundedCornerShape(10.dp))
                     .then(if (item.ready) Modifier.clickable(interactionSource = interactions, indication = ripple(), role = Role.Button, onClickLabel = "Play downloaded $label", onClick = onPlay) else Modifier)
                     .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -127,7 +192,7 @@ private fun DownloadRow(item: DownloadItem, onPlay: () -> Unit, onPause: () -> U
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val metadata = listOfNotNull(item.title.year?.toString(), item.title.seasonNumber?.let { s -> item.title.episodeNumber?.let { "S$s · E$it" } })
+                        val metadata = listOfNotNull(item.title.year?.toString())
                         if (metadata.isNotEmpty()) Text(metadata.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
                         if (!fullWidthStatus) DownloadStateLabel(item)
                         if (item.ready && item.offlineResumeMs > 0) Text("Resume", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.Forest)
@@ -204,8 +269,8 @@ private fun DownloadWifiRow(wifiOnly: Boolean, onChange: (Boolean) -> Unit) {
 
 /** Shared artwork action. A fresh download is admitted by the repository, not isPlayable. */
 @Composable
-internal fun DownloadControl(title: MediaTitle, item: DownloadItem?, preparing: Boolean = false,
-    onClick: (MediaTitle) -> Unit, modifier: Modifier = Modifier, onArtwork: Boolean = false) {
+internal fun DownloadControl(title: MediaTitle, item: DownloadItem?, onClick: (MediaTitle) -> Unit,
+    modifier: Modifier = Modifier, preparing: Boolean = false, onArtwork: Boolean = false) {
     val label = when {
         preparing -> "Preparing download…"
         item == null -> "Download"
@@ -255,4 +320,33 @@ internal fun downloadSize(bytes: Long): String {
         safe >= 1024 -> String.format(java.util.Locale.ROOT, "%.0f KB", safe.toDouble() / 1024)
         else -> "$safe B"
     }
+}
+
+@Composable
+private fun SeriesHeader(series: DownloadSeries, open: Boolean, onToggle: () -> Unit, onDelete: () -> Unit) {
+    GlassSurface(Modifier.fillMaxWidth().testTag("download-series-${series.key}"), 16.dp) {
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Collapse ${series.name}" else "Expand ${series.name}", onClick = onToggle).padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DownloadArt(series.name, 44.dp, 62.dp, 8.dp)
+            Column(Modifier.weight(1f)) {
+                Text(series.name, style = MaterialTheme.typography.titleSmall, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${series.count} ${if (series.count == 1) "episode" else "episodes"} · ${formatBytes(series.totalBytes)}" +
+                    (if (series.activeCount > 0) " · ${series.activeCount} downloading" else ""), style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk)
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.DeleteOutline, "Remove ${series.name}", tint = MojaLossColors.SecondaryInk) }
+            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = MojaLossColors.SecondaryInk)
+        }
+    }
+}
+
+@Composable
+private fun SwipeRow(item: DownloadItem, onSwiped: (DownloadItem) -> Unit, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState()
+    LaunchedEffect(state.currentValue) {
+        if (state.currentValue != SwipeToDismissBoxValue.Settled) { onSwiped(item); state.reset() }
+    }
+    SwipeToDismissBox(state, backgroundContent = {
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(MojaLossColors.Error.copy(alpha = .18f)).padding(horizontal = 20.dp),
+            contentAlignment = Alignment.CenterEnd) { Icon(Icons.Outlined.DeleteOutline, null, tint = MojaLossColors.Error) }
+    }, enableDismissFromStartToEnd = false) { content() }
 }

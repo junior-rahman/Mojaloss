@@ -26,6 +26,7 @@ import org.jellyfin.sdk.model.api.*
 import java.net.URI
 import java.time.LocalDateTime
 import java.util.UUID
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
@@ -95,6 +96,9 @@ class JellyfinMediaRepository(
     private val homeShelfPermits = Semaphore(2)
     private val websiteTrendingMutex = Mutex()
     private var websiteTrendingCache: TimedTitles? = null
+    private val websitePlatformMutex = Mutex()
+    private data class TimedPlatforms(val at: Long, val directory: WebsitePlatformDirectory)
+    @Volatile private var websitePlatformCache: TimedPlatforms? = null
     private val shelfMetadataMutex = Mutex()
     private val libraryViewsMutex = Mutex()
     private val shelfQueryMutexes = ConcurrentHashMap<String, Mutex>()
@@ -142,16 +146,39 @@ class JellyfinMediaRepository(
         val requested = api.quickConnectApi.initiateQuickConnect().content
         // The provider returns no expiry field; impose a five-minute client waiting limit.
         publishAttempt(attempt) { mutableSession.value = SessionState.Waiting(requested.code, System.currentTimeMillis() + 300_000) }
-        withTimeout(300_000) {
+        val started = System.currentTimeMillis()
+        withTimeout(QuickConnectWait.EXPIRY_MS + 15_000) {
             var state = requested
             stage("quick_connect_wait")
-            while (!state.authenticated) {
-                delay(5_000)
+            while (true) {
+                when (QuickConnectWait.next(started, System.currentTimeMillis(), state.authenticated)) {
+                    QuickConnectWait.Step.Authenticate -> break
+                    QuickConnectWait.Step.Expired -> throw UserVisibleFailure("This code expired. Request a new code.")
+                    QuickConnectWait.Step.Poll -> Unit
+                }
+                delay(QuickConnectWait.INTERVAL_MS)
                 ensureAttempt(attempt)
                 state = api.quickConnectApi.getQuickConnectState(requested.secret).content
             }
             stage("quick_connect_authenticate")
             api.userApi.authenticateWithQuickConnect(QuickConnectDto(requested.secret)).content
+        }
+    }
+
+    override suspend fun approveQuickConnect(code: String): ApproveResult {
+        val normalized = JoinLink.normalizeCode(code) ?: return ApproveResult.Failed("Enter the 6-digit code shown on the other device.")
+        val result = request("Could not approve the device. Check the code and try again.", diagnosticStage = "quick_connect_authorize") { connected ->
+            withContext(Dispatchers.IO) {
+                withTimeout(20_000) {
+                    if (!connected.api.quickConnectApi.getQuickConnectEnabled().content) throw UserVisibleFailure("Quick Connect is turned off on this server.")
+                    // Only this signed-in user's own session approves; the server issues the new device its own token.
+                    connected.api.quickConnectApi.authorizeQuickConnect(normalized, UUID.fromString(connected.account.id)).content
+                }
+            }
+        }
+        return when (result) {
+            is OperationResult.Success -> if (result.value) ApproveResult.Approved else ApproveResult.Failed("That code was not found or has expired. Ask for a new code.")
+            is OperationResult.Failure -> ApproveResult.Failed(result.message)
         }
     }
 
@@ -323,7 +350,7 @@ class JellyfinMediaRepository(
                 item.copy(
                     posterUrl = item.posterUrl ?: tags?.first?.let { connected.api.imageApi.getItemImageUrl(UUID.fromString(item.id), ImageType.PRIMARY, maxWidth = 720, tag = it) },
                     backdropUrl = item.backdropUrl ?: tags?.second?.let { connected.api.imageApi.getItemImageUrl(UUID.fromString(item.id), ImageType.BACKDROP, maxWidth = 1440, tag = it, imageIndex = 0) },
-                    artworkHeaders = mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+                    artworkHeaders = SessionHeaders.artwork(connected.api.accessToken),
                 )
             }
         })
@@ -605,6 +632,113 @@ class JellyfinMediaRepository(
             }
             values
         } }
+
+    override suspend fun streamingPlatforms(force: Boolean): OperationResult<List<StreamingPlatform>> =
+        request("Could not load platforms.", diagnosticStage = "home_platform_sources") { connected ->
+            val directory = websitePlatformDirectory(connected, force) ?: return@request emptyList()
+            websitePlatformAvailability(connected, directory, force)
+        }
+
+    private data class TimedAvailability(val scope: SessionScope, val at: Long, val matched: Map<Long, Int>)
+    @Volatile private var platformAvailabilityCache: TimedAvailability? = null
+
+    /**
+     * A website category is only a candidate: probe its newest movie page, then series page,
+     * and keep it only when at least one post matches a playable item in this library.
+     */
+    private suspend fun websitePlatformAvailability(connected: ActiveSession, directory: WebsitePlatformDirectory, force: Boolean): List<StreamingPlatform> {
+        val now = System.currentTimeMillis()
+        val cached = platformAvailabilityCache?.takeIf { !force && it.scope == connected.scope && now - it.at in 0 until CATALOG_FRESHNESS_MILLIS }
+        val matched = cached?.matched ?: coroutineScope {
+            val permits = Semaphore(4)
+            directory.platforms.map { platform -> async {
+                platform.id to permits.withPermit {
+                    var found = 0
+                    for (kind in listOf(MediaKind.MOVIE, MediaKind.SERIES)) {
+                        val posts = runCatching { boundedRead(connected) { WebsitePlatforms.fetchPosts(platform.id, directory.tvShowsId, kind, 1) } }
+                            .getOrNull()?.posts.orEmpty()
+                        for (post in posts) {
+                            val match = runCatching { matchLibraryTitle(connected, post.name, post.year, kind) }.getOrNull()
+                            // Movies must be playable; a series counts when it exists (its episodes are the playable items).
+                            if (match != null && (kind == MediaKind.SERIES || match.isPlayable)) { found = 1; break }
+                        }
+                        if (found > 0) break
+                    }
+                    found
+                }
+            } }.awaitAll().toMap()
+        }.also { platformAvailabilityCache = TimedAvailability(connected.scope, now, it) }
+        return WebsitePlatforms.visiblePlatforms(directory.platforms, matched)
+    }
+
+    private suspend fun websitePlatformDirectory(connected: ActiveSession, force: Boolean): WebsitePlatformDirectory? =
+        websitePlatformMutex.withLock {
+            // Platform pages exist only on the mojaloss.stream website; other servers show no row.
+            if (!WebsiteTrending.supported(connected.scope.serverUrl)) return@withLock null
+            val now = System.currentTimeMillis()
+            websitePlatformCache?.takeIf { !force && now - it.at in 0 until CATALOG_FRESHNESS_MILLIS }?.let { return@withLock it.directory }
+            val directory = boundedRead(connected) { WebsitePlatforms.fetchDirectory() } ?: return@withLock null
+            websitePlatformCache = TimedPlatforms(now, directory)
+            directory
+        }
+
+    override suspend fun streamingPlatformTitles(platformId: Long, kind: MediaKind, page: Int): OperationResult<StreamingPlatformPage> =
+        request("Could not load this platform. Try again.", diagnosticStage = "home_platform_titles") { connected ->
+            require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
+            val directory = websitePlatformDirectory(connected, false)
+                ?: throw UserVisibleFailure("Platforms are not available on this server.")
+            if (directory.platforms.none { it.id == platformId }) throw UserVisibleFailure("This platform changed. Go back and try again.")
+            val posts = boundedRead(connected) { WebsitePlatforms.fetchPosts(platformId, directory.tvShowsId, kind, page) }
+            val permits = Semaphore(3)
+            val titles = coroutineScope {
+                posts.posts.map { post -> async { permits.withPermit { matchLibraryTitle(connected, post.name, post.year, kind) } } }
+                    .awaitAll().filterNotNull().distinctBy { it.id }
+            }
+            StreamingPlatformPage(titles, (page + 1).takeIf { it <= posts.totalPages }, posts.total)
+        }
+
+    private data class TimedToday(val scope: SessionScope, val at: Long, val entries: List<SiteTodayEntry>)
+    @Volatile private var siteTodayCache: TimedToday? = null
+    private val siteTodayMutex = Mutex()
+
+    override suspend fun siteToday(force: Boolean): OperationResult<List<SiteTodayEntry>> =
+        request("Could not load New today. Try again.", diagnosticStage = "home_site_today") { connected ->
+            if (!WebsiteTrending.supported(connected.scope.serverUrl)) return@request emptyList()
+            siteTodayMutex.withLock {
+                val now = System.currentTimeMillis()
+                val cached = siteTodayCache?.takeIf { it.scope == connected.scope && now - it.at in 0 until MojalossSiteApi.MIN_REFRESH_MILLIS }
+                // Even a forced refresh never polls the site more than once per 15 minutes.
+                if (cached != null) return@withLock cached.entries
+                val posts = boundedRead(connected) { MojalossSiteApi.fetchToday() }.take(40)
+                val permits = Semaphore(3)
+                val entries = coroutineScope {
+                    posts.map { post -> async { permits.withPermit {
+                        runCatching { matchLibraryTitle(connected, post.name, post.year, post.kind) }.getOrNull()
+                            ?.takeIf { post.kind == MediaKind.SERIES || it.isPlayable }
+                            ?.let { SiteTodayEntry(it, post.episode, post.isNew, post.fourKAdded) }
+                    } } }.awaitAll().filterNotNull().distinctBy { it.title.id }
+                }
+                if (!isCurrent(connected)) throw CancellationException("Account changed")
+                siteTodayCache = TimedToday(connected.scope, now, entries)
+                entries
+            }
+        }
+
+    /** Website labels map to a library item only by unique exact name, year and kind. */
+    private suspend fun matchLibraryTitle(connected: ActiveSession, name: String, year: Int?, kind: MediaKind): MediaTitle? {
+        val type = if (kind == MediaKind.MOVIE) BaseItemKind.MOVIE else BaseItemKind.SERIES
+        val result = boundedRead(connected) {
+            connected.api.itemsApi.getItems(userId = UUID.fromString(connected.account.id),
+                searchTerm = name, recursive = true, startIndex = 0, limit = 20, includeItemTypes = listOf(type),
+                fields = catalogFields, enableUserData = true, enableImages = true, imageTypeLimit = 1).content
+        }
+        if (result.startIndex != 0 || result.items.size > 20 || result.totalRecordCount > result.items.size) return null
+        val match = result.items.singleOrNull { item ->
+            WebsiteTrending.name(item.name.orEmpty()) == WebsiteTrending.name(name) &&
+                (year == null || (item.productionYear ?: item.premiereDate?.year) == year) && item.type == type
+        }
+        return match?.let { title(it, connected) }
+    }
 
     private suspend fun websiteTrendingPage(connected: ActiveSession, start: Int, force: Boolean): HomeShelfPage = websiteTrendingMutex.withLock {
         val now = System.currentTimeMillis()
@@ -1396,9 +1530,9 @@ class JellyfinMediaRepository(
             MediaTitle(
                 id = item.id, title = item.title, kind = item.kind, year = item.year, genre = item.genre,
                 runtimeMs = item.runtimeMs, isPlayable = item.isPlayable, isUpcoming = item.isUpcoming,
-                posterUrl = if (verified) item.posterTag?.let { requireNotNull(connected).api.imageApi.getItemImageUrl(id, ImageType.PRIMARY, maxWidth = 720, tag = it) } else null,
-                backdropUrl = if (verified) item.backdropTag?.let { requireNotNull(connected).api.imageApi.getItemImageUrl(id, ImageType.BACKDROP, maxWidth = 1440, tag = it, imageIndex = 0) } else null,
-                artworkHeaders = if (verified) mapOf("X-Emby-Token" to requireNotNull(requireNotNull(connected).api.accessToken)) else emptyMap(),
+                posterUrl = if (verified) item.posterTag?.let { connected?.api?.imageApi?.getItemImageUrl(id, ImageType.PRIMARY, maxWidth = 720, tag = it) } else null,
+                backdropUrl = if (verified) item.backdropTag?.let { connected?.api?.imageApi?.getItemImageUrl(id, ImageType.BACKDROP, maxWidth = 1440, tag = it, imageIndex = 0) } else null,
+                artworkHeaders = if (verified) SessionHeaders.artwork(connected?.api?.accessToken) else emptyMap(),
                 seriesId = item.seriesId, seasonNumber = item.seasonNumber, episodeNumber = item.episodeNumber,
                 confirmedResumeMs = item.confirmedResumeMs, favorite = item.favorite, watched = item.watched,
                 localProgress = observationScope?.let { watchHistory.progress(it, item.id) },
@@ -1600,7 +1734,7 @@ class JellyfinMediaRepository(
             if (base != owner.serverUrl || saved.accountId != owner.accountId || saved.token.isBlank() ||
                 runCatching { UUID.fromString(saved.accountId).toString() }.getOrNull() != owner.accountId)
                 return@synchronized null
-            DownloadAuthorization(owner, mapOf("X-Emby-Token" to saved.token))
+            DownloadAuthorization(owner, SessionHeaders.download(saved.token) ?: return@synchronized null)
         }
     }
 
@@ -1650,7 +1784,7 @@ class JellyfinMediaRepository(
             ) else source.transcodingUrl ?: throw UserVisibleFailure("The service did not return a stream URL.")
             val safeUrl = ServerUrls.sameOriginResource(connected.scope.serverUrl, url)
             val headers = source.requiredHttpHeaders.orEmpty().mapNotNull { (key, value) -> value?.let { key to it } }.toMap() +
-                mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken))
+                (SessionHeaders.playback(connected.api.accessToken) ?: throw UserVisibleFailure(SessionHeaders.SIGNED_OUT))
             val streams = source.mediaStreams.orEmpty()
             val subtitles = streams.filter { it.type == MediaStreamType.SUBTITLE }.mapNotNull { stream ->
                 val label = stream.displayTitle ?: stream.language ?: "Subtitle ${stream.index}"
@@ -1876,13 +2010,14 @@ class JellyfinMediaRepository(
             cast = item.people.orEmpty().filter { it.type == PersonKind.ACTOR }.map {
                 CastMember(it.name.orEmpty(), it.role.orEmpty(), it.primaryImageTag?.let { tag ->
                     connected.api.imageApi.getItemImageUrl(it.id, ImageType.PRIMARY, maxWidth = 240, tag = tag)
-                }, mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+                }, SessionHeaders.artwork(connected.api.accessToken),
                     id = it.id.takeIf { id -> id != UUID(0, 0) }?.toString())
             },
             // Jellyfin critic/community numbers do not prove Rotten Tomatoes source/scale.
-            ratings = emptyList(), seriesId = item.seriesId?.toString(), seasonNumber = item.parentIndexNumber, episodeNumber = item.indexNumber,
+            ratings = emptyList(), seriesId = item.seriesId?.toString(), seriesTitle = item.seriesName?.trim()?.takeIf { it.isNotEmpty() },
+            releaseEpochDay = item.premiereDate?.toLocalDate()?.toEpochDay(), communityRating = item.communityRating?.takeIf { it in 0f..10f }, seasonNumber = item.parentIndexNumber, episodeNumber = item.indexNumber,
             confirmedResumeMs = millis(item.userData?.playbackPositionTicks ?: 0), favorite = item.userData?.isFavorite == true, watched = item.userData?.played == true,
-            artworkHeaders = mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+            artworkHeaders = SessionHeaders.artwork(connected.api.accessToken),
             localProgress = watchHistory.progress(connected.scope, item.id.toString()))
     }
 

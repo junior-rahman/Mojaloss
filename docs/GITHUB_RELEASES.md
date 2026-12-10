@@ -14,56 +14,45 @@ this repository manually over the old app (same signer); later updates then work
 
 ## Release identity
 
-| Item | Rebuild candidate; publication pending |
+| Item | Release target (decision: Dec 10, 2026, 12:52 AM ET) |
 | --- | --- |
 | Repository | `junior-rahman/Mojaloss` |
-| Intended stable tag | `v0.1.11` |
-| APK asset | `MojaLoss-Sage-0.1.11-debug.apk` |
-| Application ID | `com.mojaloss.android.rebuild` |
-| Version / code | `0.1.11` / `12` |
+| Intended stable tag | `v0.1.24` (or latest verified release tag) |
+| APK asset | `MojaLoss-0.1.24-release.apk` (`MojaLoss-<version>-release.apk`) |
+| Release Application ID | `com.mojaloss.android` (`MojaLoss`) |
+| Debug Application ID | `com.mojaloss.android.debug` (`applicationIdSuffix = ".debug"`, `MojaLoss Debug`) |
+| Version / code | `0.1.24` / `25` |
 | Minimum Android API | `26` |
-| Certificate SHA-256 | `3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6`; reverify from the frozen APK |
+| Trusted signer SHA-256 | `3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6` (original rebuild signer) and `abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a` (interim `0.1.18+` box signer) |
 | Update metadata asset | `update.json` |
 
-The original development signing key was not recovered. This candidate uses a
-separate application ID and signer, installs beside the original app, and does
-not inherit its private data. Preserve the new development signer for subsequent
-rebuild updates. Never commit signing keys, passwords,
-server credentials, customer accounts or tokens. A default fresh CI debug key
-cannot update the installed customer build. No automatic release-signing workflow
-is configured here.
+### Application ID & upgrade behavior
 
-The updater and manifest generator pin this rebuild certificate and the generator
-accepts only `com.mojaloss.android.rebuild`. The original app's `.debug` package
-and `dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1`
-certificate cannot supply updates for this rebuild. Preserving an original APK
-does not recover its signing key or permit an in-place upgrade from that app.
+Per Juel's decision on **Dec 10, 2026 at 12:52 AM ET**:
+- **Release** builds use `applicationId = "com.mojaloss.android"` (`app_name = "MojaLoss"`).
+- **Debug** builds add `applicationIdSuffix = ".debug"` (`com.mojaloss.android.debug`, `app_name = "MojaLoss Debug"`), matching `origin/main` so debug and release builds install side by side.
+- **Installed phone `0.1.17` (`com.mojaloss.android.rebuild`, signed `3d7ae182...`):** Changing `applicationId` to `com.mojaloss.android` means `0.1.24+` release builds will **not** update the phone's `0.1.17` install in place. They install as a separate app alongside `0.1.17` (private account, settings, and offline downloads are not shared). Original `3d7ae182...` signing-key recovery is handled separately.
+- **Phones with an original `com.mojaloss.android` install:** Per repo history, the original development signing key (including lost key `dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1`) was not recovered. Android PackageManager rejects an in-place upgrade over an existing `com.mojaloss.android` install signed by a different certificate (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), so an existing older `com.mojaloss.android` install must be uninstalled first (removing its local account, settings, and offline downloads) before installing the new `com.mojaloss.android` release, unless the matching original key is recovered.
+- **Never commit signing keys, passwords, server credentials, customer accounts, or tokens.** A default fresh CI debug key cannot update an installed release build, and no automatic release-signing workflow is configured here.
+
+`AppUpdatePolicy` and `tools/generate_update_manifest.py` accept **only** `com.mojaloss.android` release APKs (`MojaLoss-<version>-release.apk`) signed by a trusted certificate in `TRUSTED_SIGNERS`. The `.debug` and historical `.rebuild` packages and the lost `dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1` certificate cannot supply feed updates.
 
 ## Prepare exact release assets
 
-Build and finish checks, then freeze the APK. Independently verify its signature
-using Android SDK apksigner and extract package/version/minimum API using Android
-SDK package inspection. Record exact length and SHA-256. The generator below
-hashes bytes but does not extract APK identity or verify signatures itself.
+Build and finish checks, then freeze the APK. Independently verify its signature using Android SDK apksigner and extract package/version/minimum API using Android SDK package inspection. Record exact length and SHA-256. The generator below hashes bytes but does not extract APK identity or verify signatures itself.
 
 ```sh
 python3 tools/generate_update_manifest.py generate \
-  --apk /absolute/path/MojaLoss-Sage-0.1.11-debug.apk \
-  --version-code 12 --version-name 0.1.11 --min-sdk 26 \
-  --application-id com.mojaloss.android.rebuild --installed-version-code 0 \
+  --apk /absolute/path/MojaLoss-0.1.24-release.apk \
+  --version-code 25 --version-name 0.1.24 --min-sdk 26 \
+  --application-id com.mojaloss.android --installed-version-code 0 \
   --verified-certificate-sha256 3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6 \
   --expected-sha256 VERIFIED_APK_SHA256 \
   --notes-file /absolute/path/release-notes.txt \
   --output /absolute/path/update.json
 ```
 
-Replace VERIFIED_APK_SHA256 with the independently recorded real APK digest and
-require apksigner's signer result to match the pinned rebuild certificate above.
-Installed version 0 in this
-example represents a fresh installation, not an upgrade of the original app. The
-same arguments plus `validate --manifest /absolute/path/update.json` can check
-the prepared manifest; omit `generate`, `--notes-file` and `--output` for that call.
-The tool is offline and does not publish, sign or install anything.
+Replace VERIFIED_APK_SHA256 with the independently recorded real APK digest and require apksigner's signer result to match one of the pinned `TRUSTED_SIGNERS` certificates (`3d7ae182...` for original rebuild key or `abe1e757...` for the interim key). Installed version 0 in this example represents a fresh installation. The same arguments plus `validate --manifest /absolute/path/update.json` can check the prepared manifest; omit `generate`, `--notes-file` and `--output` for that call. The tool is offline and does not publish, sign or install anything.
 
 ## Public feed format
 
@@ -84,7 +73,7 @@ When an authorized MCP capability supports the missing release operations:
    (not draft or prerelease), with the intended release marked latest.
 4. Read back `https://api.github.com/repos/junior-rahman/Mojaloss/releases/latest`.
    Require exact asset paths under
-   `https://github.com/junior-rahman/Mojaloss/releases/download/v0.1.11/`.
+   `https://github.com/junior-rahman/Mojaloss/releases/download/v0.1.24/`.
    Verify public downloaded bytes against the frozen assets before claiming success.
 5. Test from a same-signer previous build: Check for updates, Download, verification,
    explicit Install update, Android confirmation; then confirm installed version

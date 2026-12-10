@@ -16,7 +16,7 @@ class PlayerPresentationPolicyTest {
     }
 
     @Test fun trailerRequestsExplicitPlaybackAndNeverStartsOrReportsMovieProgress() {
-        val html = trailerHtml("ABCDEFGHIJK", "https://com.mojaloss.android.debug")
+        val html = trailerHtml("ABCDEFGHIJK", "https://com.mojaloss.android")
         assertTrue(html.contains("autoplay:0"))
         assertTrue(html.contains("controls:1"))
         assertFalse(html.contains("playVideo()"))

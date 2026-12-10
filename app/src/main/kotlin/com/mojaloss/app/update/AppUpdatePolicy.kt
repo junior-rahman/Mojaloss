@@ -35,8 +35,13 @@ data class AppUpdateState(
 internal object AppUpdatePolicy {
     const val MAX_APK_BYTES = 200L * 1024 * 1024
     const val DISK_RESERVE_BYTES = 64L * 1024 * 1024
+    const val RELEASE_APPLICATION_ID = "com.mojaloss.android"
     // The separately packaged rebuild must keep its own signer for future updates.
     const val CERTIFICATE_SHA256 = "3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6"
+    // 0.1.18+ interim signer (original rebuild keystore unavailable). Android itself still refuses
+    // any update whose signer differs from the installed one; this list only admits known signers.
+    const val INTERIM_CERTIFICATE_SHA256 = "abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a"
+    val TRUSTED_SIGNERS = setOf(CERTIFICATE_SHA256, INTERIM_CERTIFICATE_SHA256)
     const val REPOSITORY_ID = 1421546274L
     const val REPOSITORY_OWNER = "junior-rahman"
     const val REPOSITORY_NAME = "Mojaloss"
@@ -106,7 +111,7 @@ internal object AppUpdatePolicy {
         uri.rawPath == uri.normalize().rawPath
 
     fun validate(release: AppUpdateRelease, packageName: String, currentCode: Long, sdk: Int) {
-        require(release.applicationId == packageName) { "This update is for a different app." }
+        require(release.applicationId == RELEASE_APPLICATION_ID && release.applicationId == packageName) { "This update is for a different app." }
         require(release.versionCode in 1..Int.MAX_VALUE.toLong()) { "Invalid update version." }
         require(release.versionCode > currentCode) { "This update is already installed." }
         require(release.versionName.length <= 80 && version.matches(release.versionName)) { "Invalid update version." }
@@ -114,15 +119,17 @@ internal object AppUpdatePolicy {
         require(release.size in 1..MAX_APK_BYTES) { "The update file size is not supported." }
         require(hexDigest.matches(release.sha256)) { "The update has no valid verification digest." }
         require(validComponent(release.assetName) && release.assetName.endsWith(".apk")) { "Invalid update file." }
-        require(release.assetName == "MojaLoss-Sage-${release.versionName}-debug.apk") { "The update filename does not match its version." }
+        require(release.assetName in assetNames(release.versionName)) { "The update filename does not match its version." }
         require(release.notes.length <= 20_000) { "The update notes are too large." }
     }
+
+    fun assetNames(version: String): Set<String> = setOf("MojaLoss-$version-release.apk")
 
     fun validIdentity(
         actualPackage: String, expectedPackage: String, actualCode: Long, expectedCode: Long,
         installedSigners: Set<String>, candidateSigners: Set<String>,
-    ): Boolean = actualPackage == expectedPackage && actualCode == expectedCode &&
-        installedSigners == setOf(CERTIFICATE_SHA256) && candidateSigners == installedSigners
+    ): Boolean = actualPackage == RELEASE_APPLICATION_ID && actualPackage == expectedPackage && actualCode == expectedCode &&
+        installedSigners.size == 1 && installedSigners.single() in TRUSTED_SIGNERS && candidateSigners == installedSigners
 
     fun hasSpace(freeBytes: Long, expectedBytes: Long): Boolean = expectedBytes in 1..MAX_APK_BYTES &&
         freeBytes >= expectedBytes && freeBytes - expectedBytes >= DISK_RESERVE_BYTES

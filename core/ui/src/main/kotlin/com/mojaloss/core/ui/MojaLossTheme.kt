@@ -175,10 +175,9 @@ fun GlassSurface(
     Box(
         modifier
             .clip(shape)
-            .background(Brush.linearGradient(listOf(MojaLossColors.GlassTop, MojaLossColors.GlassBottom)))
-            .border(1.dp, if (functionalBorder) MojaLossColors.FunctionalOutline else MojaLossColors.DecorativeOutline, shape)
-            .padding(2.dp)
-            .border(1.dp, MojaLossColors.GlassRim, RoundedCornerShape((cornerRadius - 2.dp).coerceAtLeast(0.dp))),
+            .background(Brush.verticalGradient(listOf(MojaLossColors.GlassTop, MojaLossColors.GlassBottom)))
+            // v4: one hairline rim; functional surfaces keep a stronger outline for 3:1 contrast.
+            .border(if (functionalBorder) 1.dp else .75.dp, if (functionalBorder) MojaLossColors.FunctionalOutline else MojaLossColors.GlassRim.copy(alpha = .6f), shape),
         content = content
     )
 }
@@ -200,17 +199,17 @@ fun ForestButton(
         enabled = enabled && !busy,
         modifier = modifier.heightIn(min = 52.dp).motionPressFeedback(interactionSource, policy),
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 13.dp),
+        shape = androidx.compose.foundation.shape.CircleShape,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MojaLossColors.Forest,
-            contentColor = MojaLossColors.OnForest,
-            disabledContainerColor = MojaLossColors.Forest.copy(alpha = .28f),
+            containerColor = V4.Mint,
+            contentColor = V4.MintInk,
+            disabledContainerColor = V4.Mint.copy(alpha = .4f),
             disabledContentColor = disabledContentColor
         )
     ) {
         if (busy) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MojaLossColors.Ink)
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = V4.MintInk)
             Spacer(Modifier.width(9.dp))
         } else if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp))

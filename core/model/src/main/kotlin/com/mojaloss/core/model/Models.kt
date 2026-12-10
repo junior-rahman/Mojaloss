@@ -59,6 +59,12 @@ data class MediaTitle(
     val watched: Boolean = false,
     val localProgress: LocalPlaybackProgress? = null,
     val trendingRank: Int? = null,
+    /** Parent series name for episodes (server SeriesName); null for movies or legacy rows. */
+    val seriesTitle: String? = null,
+    /** Jellyfin PremiereDate as epoch day (null when the server has none). */
+    val releaseEpochDay: Long? = null,
+    /** Jellyfin CommunityRating (0–10), only when the server provides it. */
+    val communityRating: Float? = null,
 ) {
     val resumePositionMs: Long get() = localProgress?.let { if (it.ended) 0 else it.positionMs } ?: confirmedResumeMs
     val isWatched: Boolean get() = watched || localProgress?.ended == true
@@ -179,7 +185,12 @@ data class PlaybackSnapshot(
     val audioTrackId: String? = null,
     val subtitleTrackId: String? = null,
     val error: String? = null,
-    val playbackSpeed: Float = 1f
+    val playbackSpeed: Float = 1f,
+    /** Connection lost while streaming: keep playing the buffer and resume loading on reconnect. */
+    val waitingForNetwork: Boolean = false,
+    val bufferedAheadMs: Long = 0,
+    /** Repeated rebuffering: offer "Download this to watch smoothly" (rate-limited). */
+    val suggestDownload: Boolean = false,
 )
 data class PlaybackObservation(
     val scope: SessionScope,

@@ -28,12 +28,12 @@ import org.junit.Test
 class AppUpdateUiTest {
     @get:Rule val compose = createComposeRule()
     private val calls = mutableListOf<String>()
-    private val release = AppUpdateRelease(8, "0.1.7", 26, "com.mojaloss.android.debug", "MojaLoss-Sage-0.1.7-debug.apk",
+    private val release = AppUpdateRelease(8, "0.1.7", 26, "com.mojaloss.android", "MojaLoss-0.1.7-release.apk",
         4L * MIB, "a".repeat(64), "Fullscreen playback and smoother Home.",
-        "https://github.com/fixture/fixture/releases/download/v0.1.7/MojaLoss-Sage-0.1.7-debug.apk", "")
+        "https://github.com/fixture/fixture/releases/download/v0.1.7/MojaLoss-0.1.7-release.apk", "")
 
     @Test fun checkingShowsPendingStateAndCancelWithoutAnInstallAction() {
-        compose.setContent { screen(AppUpdateState(AppUpdatePhase.CHECKING, "0.1.6")) }
+        compose.setContent { Screen(AppUpdateState(AppUpdatePhase.CHECKING, "0.1.6")) }
         compose.onNodeWithText("Looking for an update").assertIsDisplayed()
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.onNodeWithText("Download update").assertDoesNotExist()
@@ -44,7 +44,7 @@ class AppUpdateUiTest {
     }
 
     @Test fun availableVersionShowsRealMetadataAndRequiresExplicitDownload() {
-        compose.setContent { screen(AppUpdateState(AppUpdatePhase.AVAILABLE, "0.1.6", release, totalBytes = release.size)) }
+        compose.setContent { Screen(AppUpdateState(AppUpdatePhase.AVAILABLE, "0.1.6", release, totalBytes = release.size)) }
         compose.onNodeWithText("Version 0.1.7 · 4.0 MB").assertIsDisplayed()
         compose.onNodeWithText(release.notes).performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
@@ -55,7 +55,7 @@ class AppUpdateUiTest {
 
     @Test fun progressReflectsTransferredBytesAndCancelNeverInvokesInstallation() {
         val state = mutableStateOf(AppUpdateState(AppUpdatePhase.DOWNLOADING, "0.1.6", release, MIB, release.size))
-        compose.setContent { screen(state.value) }
+        compose.setContent { Screen(state.value) }
         compose.onNodeWithText("1.0 MB of 4.0 MB").assertIsDisplayed()
         assertProgress(.25f)
         compose.runOnIdle { assertTrue(calls.isEmpty()); state.value = state.value.copy(downloadedBytes = 2 * MIB) }
@@ -70,7 +70,7 @@ class AppUpdateUiTest {
         val explanation = "Allow updates from MojaLoss, then return here and tap Install update."
         val state = mutableStateOf(AppUpdateState(AppUpdatePhase.INSTALL_PERMISSION, "0.1.6", release,
             release.size, release.size, explanation))
-        compose.setContent { screen(state.value) }
+        compose.setContent { Screen(state.value) }
         compose.onNodeWithText("One Android permission").assertIsDisplayed()
         compose.onNodeWithText(explanation).performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
@@ -94,7 +94,7 @@ class AppUpdateUiTest {
     @Test fun errorsDistinguishRetryingATransferFromRetryingAReleaseCheck() {
         val state = mutableStateOf(AppUpdateState(AppUpdatePhase.ERROR, "0.1.6", release,
             message = "The download was interrupted. Please try again."))
-        compose.setContent { screen(state.value) }
+        compose.setContent { Screen(state.value) }
         compose.onNodeWithText("The download was interrupted. Please try again.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Try download again").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle {
@@ -109,7 +109,7 @@ class AppUpdateUiTest {
     }
 
     @Test fun upToDateShowsInstalledVersionAndNeverAutomaticallyChecksAgain() {
-        compose.setContent { screen(AppUpdateState(AppUpdatePhase.UP_TO_DATE, "0.1.7", message = "You have the latest version.")) }
+        compose.setContent { Screen(AppUpdateState(AppUpdatePhase.UP_TO_DATE, "0.1.7", message = "You have the latest version.")) }
         compose.onNodeWithText("MojaLoss 0.1.7").assertIsDisplayed()
         compose.onNodeWithText("You’re up to date").assertIsDisplayed()
         compose.onNodeWithText("Download update").assertDoesNotExist()
@@ -119,7 +119,7 @@ class AppUpdateUiTest {
     }
 
     @Test fun missingPublishedFeedIsNeutralAndNeverClaimsInstalledVersionIsLatest() {
-        compose.setContent { screen(AppUpdateState(AppUpdatePhase.NO_RELEASE, "0.1.11",
+        compose.setContent { Screen(AppUpdateState(AppUpdatePhase.NO_RELEASE, "0.1.11",
             message = "No published update available. You can check again later.")) }
         compose.onNodeWithText("No published update available", substring = false).assertIsDisplayed()
         compose.onNodeWithText("You’re up to date").assertDoesNotExist()
@@ -133,7 +133,7 @@ class AppUpdateUiTest {
 
     @Test fun signedOutConnectionScreenUpdatesAreReachableWithoutConnecting() {
         compose.setContent { MojaLossTheme { MojaLossBackdrop(Modifier.fillMaxSize()) {
-            connectionScreen(SessionState.SignedOut)
+            ConnectionScreen(SessionState.SignedOut)
         } } }
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
         assertReachableUpdateEntry("connect-app-updates").performClick()
@@ -142,7 +142,7 @@ class AppUpdateUiTest {
 
     @Test fun failedConnectionScreenUpdatesDoNotRetryTheBrokenServer() {
         compose.setContent { MojaLossTheme { MojaLossBackdrop(Modifier.fillMaxSize()) {
-            connectionScreen(SessionState.Failed("The saved account could not be verified."))
+            ConnectionScreen(SessionState.Failed("The saved account could not be verified."))
         } } }
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
         assertReachableUpdateEntry("connect-app-updates").performClick()
@@ -165,7 +165,7 @@ class AppUpdateUiTest {
         compose.runOnIdle { assertEquals(listOf("check"), calls) }
     }
 
-    @Composable private fun screen(value: AppUpdateState) {
+    @Composable private fun Screen(value: AppUpdateState) {
         MojaLossTheme {
             MojaLossBackdrop(Modifier.fillMaxSize()) {
                 AppUpdateScreen(value, { calls += "check" }, { calls += "download" }, { calls += "cancel" },
@@ -174,7 +174,7 @@ class AppUpdateUiTest {
         }
     }
 
-    @Composable private fun connectionScreen(session: SessionState) {
+    @Composable private fun ConnectionScreen(session: SessionState) {
         ConnectScreen(session = session, onQuickConnect = { calls += "quick-connect" },
             onPassword = { _, _, _ -> calls += "password-connect" }, onCancel = { calls += "cancel-connection" },
             initialServerUrl = "https://fixture.invalid/jelly", onCheckUpdates = { calls += "check" })

@@ -70,7 +70,8 @@ class DownloadTransferRegressionTest {
             })
             .addInterceptor { chain ->
                 calls += chain.request()
-                assertEquals("fixture-only", chain.request().header("X-Emby-Token"))
+                assertEquals("MediaBrowser Token=\"fixture-only\"", chain.request().header("Authorization"))
+                assertEquals(null, chain.request().header("X-Emby-Token"))
                 val offset = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
                 if (offset > 0) assertEquals("\"original-v1\"", chain.request().header("If-Range"))
                 val responseBytes = bytes.copyOfRange(offset, bytes.size)
@@ -97,7 +98,7 @@ class DownloadTransferRegressionTest {
         val source = DownloadSource(MediaTitle("movie", "Fixture", isPlayable = true),
             "${owner.serverUrl}Items/movie/Download", owner, bytes.size.toLong().takeIf { knownSize }, "video/mp4", "movie")
         val runtime = OfflineDownloads(context, parent,
-            { DownloadAuthorization(owner, mapOf("X-Emby-Token" to "fixture-only")) },
+            { DownloadAuthorization(owner, mapOf("Authorization" to "MediaBrowser Token=\"fixture-only\"")) },
             DownloadRuntimeEnvironment(httpClient = client))
         try {
             runtime.setOwner(owner)

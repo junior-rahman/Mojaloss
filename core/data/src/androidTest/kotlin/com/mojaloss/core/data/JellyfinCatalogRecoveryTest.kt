@@ -137,7 +137,7 @@ class JellyfinCatalogRecoveryTest {
             assertTrue(reopened.catalog.value.isCached)
             assertFalse(reopened.catalog.value.isRefreshing)
             assertTrue(reopened.catalog.value.titles.first().posterUrl!!.contains("tag=poster1"))
-            assertEquals("fresh-fixture-token", reopened.catalog.value.titles.first().artworkHeaders["X-Emby-Token"])
+            assertEquals("MediaBrowser Token=\"fresh-fixture-token\"", reopened.catalog.value.titles.first().artworkHeaders["Authorization"])
         }
     }
 
