@@ -48,8 +48,8 @@ Repository secrets configured on `junior-rahman/Mojaloss` (names only — values
 - `MOJALOSS_RELEASE_KEY_PASSWORD`
 
 How to run and verify a signed release build:
-1. Trigger **Android signed release build** (`.github/workflows/android-release.yml`) manually via GitHub Actions **Run workflow** (`workflow_dispatch` only; never triggers on push, PR, or tag).
-2. The job uses `permissions: contents: read`, decodes `MOJALOSS_RELEASE_KEYSTORE_BASE64` into `$RUNNER_TEMP` with `umask 077` / `chmod 600`, runs `./gradlew --no-daemon :app:assembleRelease`, verifies the APK with `apksigner verify --print-certs` against `ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b`, uploads `app-release.apk` as a workflow artifact (`retention-days: 7`), and deletes the decoded keystore in an `if: always()` step.
+1. Trigger **Android signed release build** (`.github/workflows/android-release.yml`) manually via GitHub Actions **Run workflow** (`workflow_dispatch` only; never triggers on push, PR, or tag). Both `android-ci.yml` and `android-release.yml` use Node 24 action majors (`actions/checkout@v5`, `actions/setup-java@v5`, `actions/upload-artifact@v6`, `gradle/actions/*@v5`); `android-ci.yml` also runs `python3 -m unittest discover -s tools -p "test_*.py"`.
+2. The job uses `permissions: contents: read`, decodes `MOJALOSS_RELEASE_KEYSTORE_BASE64` into `$RUNNER_TEMP` with `umask 077` / `chmod 600`, runs `./gradlew --no-daemon :app:assembleRelease`, reads `versionName` and `outputFile` from AGP's `app/build/outputs/apk/release/output-metadata.json`, verifies the APK signer with `apksigner verify --print-certs` against `ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b`, renames the APK to `MojaLoss-<versionName>-release.apk` (matching `AppUpdatePolicy.assetNames` and `tools/generate_update_manifest.py`), uploads that named APK as a workflow artifact (`retention-days: 7`), and deletes the decoded keystore in an `if: always()` step.
 3. The workflow **never** creates a GitHub Release, tag, or public update feed entry; publishing remains a separate manual/authorized step after testing the downloaded APK.
 
 ## Prepare exact release assets
