@@ -29,7 +29,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
-    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.systemProperty("design.out", "/workspace/mojaloss-work/design") } }
+    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.systemProperty("design.out", System.getProperty("design.out") ?: layout.buildDirectory.dir("design").get().asFile.absolutePath) } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     signingConfigs {
         if (signingStore != null) create("mojaloss") {
