@@ -18,8 +18,8 @@ import sys
 import tempfile
 
 
-APPLICATION_ID = "com.mojaloss.android.debug"
-CERTIFICATE_SHA256 = "dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1"
+APPLICATION_ID = "com.mojaloss.android.rebuild"
+CERTIFICATE_SHA256 = "3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6"
 MAX_APK_BYTES = 200 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_NOTES_CHARACTERS = 20_000
@@ -61,10 +61,10 @@ def verified_identity(args: argparse.Namespace) -> tuple[int, str]:
     require(0 <= args.installed_version_code < args.version_code <= MAX_VERSION_CODE,
             "Release versionCode must exceed the installed versionCode and fit an Android integer.")
     require(VERSION.fullmatch(args.version_name) is not None and len(args.version_name) <= 80,
-            "Use a stable numeric versionName, for example 0.1.7.")
+            "Use a stable numeric versionName, for example 0.1.11.")
     require(26 <= args.min_sdk <= MAX_VERSION_CODE, "minSdk must be at least 26.")
     require(args.verified_certificate_sha256.lower() == CERTIFICATE_SHA256,
-            "Certificate does not match MojaLoss's pinned signing certificate. Do not use a new key.")
+            "Certificate does not match MojaLoss Rebuild's pinned signing certificate. Do not use a new key.")
     require(HEX_DIGEST.fullmatch(args.expected_sha256) is not None,
             "Expected APK SHA-256 must contain exactly 64 hexadecimal characters.")
     expected_name = f"MojaLoss-Sage-{args.version_name}-debug.apk"

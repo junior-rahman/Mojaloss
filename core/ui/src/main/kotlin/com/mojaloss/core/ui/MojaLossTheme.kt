@@ -190,7 +190,8 @@ fun ForestButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    busy: Boolean = false
+    busy: Boolean = false,
+    disabledContentColor: Color = MojaLossColors.Ink
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val policy = LocalMotionPolicy.current
@@ -205,7 +206,7 @@ fun ForestButton(
             containerColor = MojaLossColors.Forest,
             contentColor = MojaLossColors.OnForest,
             disabledContainerColor = MojaLossColors.Forest.copy(alpha = .28f),
-            disabledContentColor = MojaLossColors.Ink
+            disabledContentColor = disabledContentColor
         )
     ) {
         if (busy) {

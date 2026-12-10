@@ -408,7 +408,7 @@ class HomeDiscoveryDataTest {
             assertEquals(listOf("Criterion collection", "Documentaries"), values.map { it.name })
             fixture.repository.platformCollections()
             assertEquals(1, fixture.collectionRequests())
-            val request = fixture.requests.single { types(it) == listOf("BoxSet", "CollectionFolder") }
+            val request = fixture.requests.single { types(it) == listOf("BoxSet", "CollectionFolder", "Folder") }
             assertEquals("60", request.url.queryParameter("limit")); assertEquals("false", request.url.queryParameter("enableImages"))
             val first = CatalogQuery(Destination.BROWSE, parentId = id(7001))
             val second = CatalogQuery(Destination.BROWSE, parentId = id(7002))
@@ -525,6 +525,7 @@ class HomeDiscoveryDataTest {
                 "/jelly/System/Info/Public" -> response("""{"Version":"10.11.0","Id":"offline-fixture"}""")
                 "/jelly/Users/AuthenticateByName" -> response("""{"User":$USER_JSON,"AccessToken":"local-fixture-token"}""")
                 "/jelly/Users/Me" -> response(USER_JSON)
+                "/jelly/UserViews" -> page(0, 0, emptyList())
                 "/jelly/UserItems/Resume" -> page(0, 1, listOf(movie(777, resume = true)))
                 "/jelly/Genres" -> page(0, 2, listOf("""{"Id":"${id(8001)}","Name":"Drama","Type":"Genre"}""", """{"Id":"${id(8002)}","Name":"Adventure","Type":"Genre"}"""))
                 "/jelly/Shows/$SERIES_ID/Episodes" -> {
@@ -532,7 +533,7 @@ class HomeDiscoveryDataTest {
                     page(start, 3, if (start == 0) listOf(episode(1), episode(2)) else listOf(episode(3)))
                 }
                 "/jelly/Items" -> when (types(request)) {
-                    listOf("BoxSet", "CollectionFolder") -> page(0, 2, listOf("""{"Id":"${id(7001)}","Name":"Criterion collection","Type":"BoxSet"}""", """{"Id":"${id(7002)}","Name":"Documentaries","Type":"CollectionFolder"}"""))
+                    listOf("BoxSet", "CollectionFolder", "Folder") -> page(0, 2, listOf("""{"Id":"${id(7001)}","Name":"Criterion collection","Type":"BoxSet"}""", """{"Id":"${id(7002)}","Name":"Documentaries","Type":"CollectionFolder"}"""))
                     listOf("Season") -> {
                         val start = request.url.queryParameter("startIndex")!!.toInt()
                         page(start, 3, if (start == 0) listOf(season(1), season(2)) else listOf(season(3)))
@@ -557,7 +558,7 @@ class HomeDiscoveryDataTest {
         suspend fun connect() = repository.connectPassword(INPUT, "fixture", "fixture-password")
         fun resumeRequests() = requests.count { it.url.encodedPath == "/jelly/UserItems/Resume" }
         fun genreRequests() = requests.count { it.url.encodedPath == "/jelly/Genres" }
-        fun collectionRequests() = requests.count { types(it) == listOf("BoxSet", "CollectionFolder") }
+        fun collectionRequests() = requests.count { types(it) == listOf("BoxSet", "CollectionFolder", "Folder") }
         override fun close() { scopes.forEach { it.cancel() }; transport.close(); directory.deleteRecursively() }
     }
 

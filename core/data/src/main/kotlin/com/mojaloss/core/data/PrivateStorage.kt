@@ -38,7 +38,7 @@ internal class PrivateStorage(context: Context) {
     @Synchronized fun saveSession(value: StoredSession) {
         val plain = JSONObject().put("server", value.serverUrl).put("account", value.accountId).put("token", value.token).toString().encodeToByteArray()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
         val encrypted = cipher.doFinal(plain)
         write(sessionFile, byteArrayOf(cipher.iv.size.toByte()) + cipher.iv + encrypted)
         plain.fill(0)
@@ -49,7 +49,7 @@ internal class PrivateStorage(context: Context) {
         val ivSize = bytes.first().toInt() and 0xff
         require(ivSize == 12 && bytes.size > ivSize + 17)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(1, ivSize + 1)))
+        cipher.init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(128, bytes.copyOfRange(1, ivSize + 1)))
         val plain = cipher.doFinal(bytes.copyOfRange(ivSize + 1, bytes.size))
         val json = JSONObject(plain.decodeToString())
         plain.fill(0)
@@ -75,9 +75,10 @@ internal class PrivateStorage(context: Context) {
             .put("audioLanguage", value.audioLanguage).put("subtitleLanguage", value.subtitleLanguage)
             .put("autoplayNext", value.autoplayNext).toString().encodeToByteArray())
     }
-    private fun key(): SecretKey {
+    private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        check(create) { "Session key is unavailable" }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

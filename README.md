@@ -1,12 +1,27 @@
 # MojaLoss for Android
 
+Current phone-test candidate: **0.1.12**. See [playback fixes and phone checks](docs/PLAYBACK_FIXES_0.1.12.md). Older verification records below describe their original candidates.
+
 A single native Kotlin / Jetpack Compose entertainment app with a Sage, Forest
 and Porcelain palette that follows the device's light or dark mode. Stacked
 artwork and compact glass surfaces form one Home feed; Search, Explore and My
 List open contextual sheets without a bottom navigation bar or rail. The Media3
 player adapts to the available window and supported measured folding panes.
 
-## Current milestone
+## Current rebuild
+
+Version **0.1.11 (12)** is a separate source rebuild. The original unpublished
+0.1.10 checkout was lost during workspace maintenance; its tested APK and
+recovery evidence are preserved. This tree does not claim to be that original
+source. See [rebuild provenance and acceptance](docs/REBUILD_0.1.11.md) for build
+inputs, installation identity and remaining verification.
+
+The debug candidate installs as **MojaLoss Rebuild** beside the existing app.
+Its package is `com.mojaloss.android.rebuild`; the original signing key was not
+recovered, so this separate installation does not inherit the existing app's
+private account, settings or downloaded videos.
+
+## Recovered baseline history
 
 Version 0.1.8 opens all releases directly when the viewer deliberately swipes
 right on the last featured title. Forward/left continuation at that same boundary
@@ -55,6 +70,11 @@ Install JDK 17 and the Android SDK platform 36/build tools 35.0.0. Set `JAVA_HOM
 and `ANDROID_HOME`, or configure the SDK through Android Studio. The project
 includes Gradle 8.13's checksum-pinned wrapper.
 
+For a fresh Linux verification workspace, `python3 scripts/bootstrap-linux.py`
+restores the recorded JDK and Android test tools beside the source tree. It
+verifies pinned tool downloads and records installed SDK revisions. Android
+Studio users can continue with their normal installed JDK and SDK.
+
 ```sh
 ./gradlew :app:assembleDebug
 ./gradlew :core:model:test :core:ui:testDebugUnitTest \
@@ -74,16 +94,15 @@ needs to receive the standard `HTTP_PROXY` / `HTTPS_PROXY` settings explicitly.
 It uses those environment settings, without storing credentials. Source archives
 do not include toolchains, caches, local SDK settings or signing keys.
 
-Debug application ID: `com.mojaloss.android.debug`. Release application ID:
+Debug application ID: `com.mojaloss.android.rebuild`. Release application ID:
 `com.mojaloss.android`. APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 The delivered APK uses a development signing key; production signing is a later
 release step.
 
-The public source omits four optional generated debug-preview PNGs. Its debug
-preview uses the existing artwork placeholders when those files are absent; live
-media artwork still comes from the verified server. The downloadable test APK
-retains the original preview images. No image reconstruction files or encoded
-image payloads are published in the source tree.
+The recovered public baseline omitted four optional generated debug-preview PNGs.
+This rebuild archive restores their unchanged bytes from the preserved APK under
+`app/src/debug/assets`. They illustrate the clearly labelled design preview;
+live media artwork still comes from the verified server.
 
 ## Modules and integration
 
@@ -116,6 +135,6 @@ physical haptics, API37 hole-punch and Galaxy Z Fold behavior require customer
 phone acceptance. Automatic next-episode playback and casting are not enabled.
 The current verification document distinguishes these from local fixture checks.
 
-Source archives retain earlier verification evidence and full Git history.
+Historical source archives may retain earlier verification evidence and Git history.
 If a source archive includes `MojaLoss-Android-History.bundle`, restore it with
 `git clone -b main MojaLoss-Android-History.bundle MojaLoss-Android`.

@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -44,136 +43,107 @@ import com.mojaloss.core.ui.motion.MotionPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import java.io.File
 import kotlin.math.abs
 
-/** Actual native stack geometry and gestures with local titles; no provider or image URLs. */
+/** Horizontal portrait carousel geometry and gestures; local fixtures never call a provider. */
 class FeaturedStackMotionTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
-    @Test fun bothDirectionsNudgeOutgoingInsideTheDeckWhileIncomingRisesFromUnderneath() {
-        val played = mutableListOf<String>()
-        val selected = mutableListOf<String>()
-        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, true, {}, { played += it.id },
-            onSelectedIdChange = { selected += it }) } }
-        val baseline = underBounds()
-        compose.onNodeWithTag("featured-pager").performTouchInput {
-            down(Offset(width * .80f, height * .45f))
-            moveTo(Offset(width * .45f, height * .45f))
-        }
-        compose.onNodeWithContentDescription("Play Alpha").assertIsNotEnabled()
-        val midLeft = underBounds()
-        assertTrue(abs(midLeft.center.x - baseline.center.x) < 1.5f)
-        assertTrue(midLeft.center.y < baseline.center.y)
-        assertTrue(compose.onNodeWithTag("featured-front-layer").fetchSemanticsNode().boundsInRoot.center.x < baseline.center.x)
-        compose.runOnIdle { assertEquals("alpha", selected.last()); assertTrue(played.isEmpty()) }
-        capture("hero-left-midgesture-local-fixture")
-        compose.onNodeWithTag("featured-pager").performTouchInput { up() }
-        assertPosition(2, 3)
-        assertEquals("Underneath Alpha", underDescription())
-        compose.onNodeWithContentDescription("Play Beta").performClick()
-        val restingPrevious = underBounds()
-        compose.onNodeWithTag("featured-pager").performTouchInput {
-            down(Offset(width * .20f, height * .45f))
-            moveTo(Offset(width * .55f, height * .45f))
-        }
-        val midRight = underBounds()
-        assertTrue(abs(midRight.center.x - restingPrevious.center.x) < 1.5f)
-        assertTrue(midRight.center.y < restingPrevious.center.y)
-        assertTrue(compose.onNodeWithTag("featured-front-layer").fetchSemanticsNode().boundsInRoot.center.x > restingPrevious.center.x)
-        assertEquals("Underneath Alpha", compose.onNodeWithTag("featured-under-layer", useUnmergedTree = true)
-            .fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        compose.onNodeWithContentDescription("Play Beta").assertIsNotEnabled()
-        capture("hero-right-midgesture-local-fixture")
-        compose.onNodeWithTag("featured-pager").performTouchInput { up() }
-        assertEquals("Underneath Beta", underDescription())
-        compose.onNodeWithContentDescription("Play Alpha").performClick()
-        compose.runOnIdle { assertEquals(listOf("beta", "alpha"), played) }
-        capture("hero-settled-local-fixture")
+    @Test fun portraitCardsKeepEqualHeightAndShowTheirNeighborWithoutDepthLayers() {
+        compose.setContent { AnimatedFixture {
+            Box(Modifier.size(360.dp, 720.dp)) { FeaturedCarousel(TITLES, {}, onSeeAll = {}) }
+        } }
+        val pager = compose.onNodeWithTag("featured-pager").fetchSemanticsNode().boundsInRoot
+        val first = card("alpha")
+        val second = card("beta")
+        assertEquals(first.size, second.size)
+        assertTrue("Portrait artwork must be taller than wide", first.size.height > first.size.width)
+        assertTrue("The next title must peek into the viewport", second.boundsInRoot.width > 0f)
+        assertTrue("The first card must leave room for its neighbor", first.size.width < pager.width)
+        assertEquals(first.positionInRoot.y, second.positionInRoot.y, 1f)
+        compose.onNodeWithText("Recently released").assertDoesNotExist()
+        compose.onNodeWithTag("featured-see-all").assertDoesNotExist()
+        compose.onNodeWithTag("featured-page-indicator").assertDoesNotExist()
+        compose.onNodeWithTag("featured-under-layer", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("featured-front-layer", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("featured-play-alpha").assertDoesNotExist()
+        compose.onNodeWithTag("featured-play-beta").assertDoesNotExist()
+        capture("hero-portrait-neighbor-peek-local-fixture")
     }
 
-    @Test fun committedOutgoingReturnsCenteredBehindIncomingAndRemainsTheRearCard() {
-        compose.setContent { AnimatedFixture(durationMillis = 1_000) { FeaturedCarousel(TITLES, true, {}, {}) } }
-        val baseline = frontBounds()
-        compose.mainClock.autoAdvance = false
-        assertTrue(action("Next featured card").action())
-        compose.mainClock.advanceTimeBy(250)
-        val middleOutgoing = frontBounds()
-        val middleIncoming = underBounds()
-        val middleShift = abs(middleOutgoing.center.x - baseline.center.x)
-        assertTrue("Outgoing uses a short gesture nudge, not a full-width exit", middleShift in 1f..baseline.width * .15f)
-        assertTrue(abs(middleIncoming.center.x - baseline.center.x) < 1.5f)
-        compose.mainClock.advanceTimeBy(500)
-        val rearOutgoing = frontBounds()
-        val risenIncoming = underBounds()
-        assertTrue("Outgoing returns toward the deck center", abs(rearOutgoing.center.x - baseline.center.x) < middleShift)
-        assertTrue("Outgoing recedes underneath the rising card", rearOutgoing.center.y > middleOutgoing.center.y)
-        assertTrue(rearOutgoing.width < middleOutgoing.width)
-        assertTrue(risenIncoming.width > middleIncoming.width)
-        assertTrue(risenIncoming.center.y < middleIncoming.center.y)
-        assertTrue(abs(risenIncoming.center.x - baseline.center.x) < 1.5f)
-        capture("hero-outgoing-returning-underneath-local-fixture")
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.mainClock.autoAdvance = true
-        assertPosition(2, 3)
-        assertEquals("Underneath Alpha", underDescription())
-        assertTrue(abs(frontBounds().center.x - baseline.center.x) < 1.5f)
-        assertTrue(abs(frontBounds().width - baseline.width) < 1.5f)
+    @Test fun aDragTranslatesBothCardsTogetherAndPreventsOpeningDuringMotion() {
+        val opened = mutableListOf<String>()
+        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, { opened += it.id }) } }
+        val first = card("alpha")
+        val second = card("beta")
+        val firstPosition = first.positionInRoot
+        val secondPosition = second.positionInRoot
+        val firstSize = first.size
+        val secondSize = second.size
+        compose.onNodeWithTag("featured-pager").performTouchInput {
+            down(Offset(width * .65f, height * .45f))
+            moveTo(Offset(width * .42f, height * .45f), delayMillis = 200)
+        }
+        compose.onNodeWithContentDescription("Details for Alpha").assertIsNotEnabled()
+        val shiftedFirst = card("alpha")
+        val shiftedSecond = card("beta")
+        assertTrue(shiftedFirst.positionInRoot.x < firstPosition.x)
+        assertEquals(shiftedFirst.positionInRoot.x - firstPosition.x,
+            shiftedSecond.positionInRoot.x - secondPosition.x, 1.5f)
+        assertEquals(firstPosition.y, shiftedFirst.positionInRoot.y, 1f)
+        assertEquals(secondPosition.y, shiftedSecond.positionInRoot.y, 1f)
+        assertEquals(firstSize, shiftedFirst.size)
+        assertEquals(secondSize, shiftedSecond.size)
+        compose.runOnIdle { assertTrue(opened.isEmpty()) }
+        capture("hero-horizontal-midgesture-local-fixture")
+        compose.onNodeWithTag("featured-pager").performTouchInput { cancel() }
     }
 
-    @Test fun shortCancelledSwipeRestoresTheSameFrontCardWithoutRecyclingIt() {
-        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, true, {}, {}) } }
-        val baseline = frontBounds()
+    @Test fun leftAdvancesAndRightReturnsWithTheCorrectDetailsTarget() {
+        val opened = mutableListOf<String>()
+        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, { opened += it.id }) } }
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
+        assertPosition(2, 3)
+        compose.onNodeWithContentDescription("Details for Beta").performClick()
+        compose.onNodeWithTag("featured-play-beta").assertDoesNotExist()
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
+        assertPosition(1, 3)
+        compose.onNodeWithContentDescription("Details for Alpha").performClick()
+        compose.runOnIdle { assertEquals(listOf("beta", "alpha"), opened) }
+    }
+
+    @Test fun shortSlowSwipeRestoresTheSameCard() {
+        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, {}) } }
         compose.onNodeWithTag("featured-pager").performTouchInput {
-            down(Offset(width * .70f, height * .45f))
-            moveTo(Offset(width * .58f, height * .45f), delayMillis = 600)
+            down(Offset(width * .60f, height * .45f))
+            moveTo(Offset(width * .56f, height * .45f), delayMillis = 600)
             up()
         }
         assertPosition(1, 3)
-        compose.onNodeWithContentDescription("Play Alpha").assertIsDisplayed()
-        assertEquals(baseline, frontBounds())
+        compose.onNodeWithContentDescription("Details for Alpha").assertIsDisplayed()
     }
 
-    @Test fun artworkStartsAtTheDeckTopWithoutAVisibleHeaderCounterOrSeeAllBand() {
+    @Test fun reducedMotionActionsSwitchWithoutTimedAnimationOrAutoAdvance() {
         compose.setContent { AnimatedFixture {
-            Box(Modifier.fillMaxWidth().testTag("hero-host")) { FeaturedCarousel(TITLES, true, {}, {}, onSeeAll = {}) }
+            CompositionLocalProvider(LocalMotionPolicy provides MotionPolicy(false)) { FeaturedCarousel(TITLES, {}) }
         } }
-        compose.onNodeWithText("New releases").assertDoesNotExist()
-        compose.onNodeWithText("See all").assertDoesNotExist()
-        compose.onNodeWithTag("featured-page-indicator").assertDoesNotExist()
-        val host = compose.onNodeWithTag("hero-host").fetchSemanticsNode().boundsInRoot
-        val deck = compose.onNodeWithTag("featured-pager").fetchSemanticsNode().boundsInRoot
-        val card = compose.onNodeWithTag("featured-card-alpha").fetchSemanticsNode().boundsInRoot
-        assertEquals("The deck must not reserve an invisible header band", host.top, deck.top, .1f)
-        val tiltClearance = with(compose.density) { 8.dp.toPx() }
-        assertEquals("Only the artwork's tilt clearance remains", tiltClearance, card.top - deck.top, 1f)
+        compose.mainClock.autoAdvance = false
+        val next = action("Next featured card")
+        compose.runOnIdle { assertTrue(next.action()) }
+        compose.mainClock.advanceTimeBy(32)
+        assertPosition(2, 3)
+        val previous = action("Previous featured card")
+        compose.runOnIdle { assertTrue(previous.action()) }
+        compose.mainClock.advanceTimeBy(32)
         assertPosition(1, 3)
-        assertTrue(action("Next featured card").action())
-        assertPosition(2, 3)
-    }
-
-    @Test fun reducedMotionSwitchesInstantlyAndKeepsAccessibleNavigationWithoutAutoAdvance() {
-        compose.setContent { AnimatedFixture {
-            CompositionLocalProvider(LocalMotionPolicy provides MotionPolicy(false)) {
-                FeaturedCarousel(TITLES, true, {}, {})
-            }
-        } }
-        compose.onNodeWithTag("featured-under-layer", useUnmergedTree = true).assertDoesNotExist()
-        val resting = compose.onNodeWithTag("featured-front-layer").fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithTag("featured-pager").performTouchInput {
-            down(Offset(width * .80f, height * .45f)); moveTo(Offset(width * .40f, height * .45f))
-        }
-        assertEquals(resting, compose.onNodeWithTag("featured-front-layer").fetchSemanticsNode().boundsInRoot)
-        compose.onNodeWithTag("featured-pager").performTouchInput { up() }
-        assertPosition(2, 3)
-        assertTrue(action("Previous featured card").action())
-        assertPosition(1, 3)
-        assertTrue(action("Next featured card").action())
-        assertPosition(2, 3)
         compose.mainClock.advanceTimeBy(30_000)
-        assertPosition(2, 3)
-        capture("hero-reduced-motion-local-fixture")
+        assertPosition(1, 3)
+        compose.mainClock.autoAdvance = true
     }
 
     @Test fun verticalHomeGestureScrollsTheFeedWithoutChangingTheFeaturedTitle() {
@@ -186,150 +156,100 @@ class FeaturedStackMotionTest {
         compose.onNodeWithTag("featured-pager").performTouchInput { swipeUp() }
         val after = compose.onNodeWithTag("featured-pager").fetchSemanticsNode().boundsInRoot.top
         assertTrue(after < before)
-        // Bring it back into view without sending a horizontal gesture.
         compose.onNodeWithTag("featured-pager").performScrollTo()
-        assertPosition(1, 8)
+        assertPosition(1, 20)
     }
 
-    @Test fun catalogReorderKeepsCommittedIdAndADeletedTransitionTargetCannotBeSelected() {
+    @Test fun catalogReorderKeepsSelectedIdAndRemovedTitleCannotBeOpened() {
         val titles = mutableStateOf(TITLES)
         val selected = mutableStateOf<String?>("alpha")
-        val played = mutableListOf<String>()
-        compose.setContent { AnimatedFixture { FeaturedCarousel(titles.value, true, {}, { played += it.id },
+        val opened = mutableListOf<String>()
+        compose.setContent { AnimatedFixture { FeaturedCarousel(titles.value, { opened += it.id },
             selectedId = selected.value, onSelectedIdChange = { selected.value = it }) } }
-        assertTrue(action("Next featured card").action())
-        compose.onNodeWithContentDescription("Play Beta").assertIsDisplayed()
+        invokeAction("Next featured card")
         compose.runOnIdle { titles.value = listOf(TITLES[2], TITLES[0], TITLES[1]) }
         assertPosition(3, 3)
-        compose.onNodeWithContentDescription("Play Beta").performClick()
-        compose.runOnIdle { assertEquals(listOf("beta"), played) }
-        compose.mainClock.autoAdvance = false
-        assertTrue(action("Previous featured card").action())
-        compose.runOnIdle { titles.value = listOf(TITLES[2], TITLES[1]) }
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.mainClock.autoAdvance = true
-        compose.onNodeWithContentDescription("Play Beta").assertIsDisplayed()
-        compose.runOnIdle { assertEquals("beta", selected.value) }
+        compose.onNodeWithContentDescription("Details for Beta").performClick()
+        compose.runOnIdle { titles.value = listOf(TITLES[2], TITLES[0]) }
+        compose.onNodeWithContentDescription("Details for Beta").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(selected.value in setOf("alpha", "gamma")); assertEquals(listOf("beta"), opened) }
     }
 
-    @Test fun oneRealTitleSupportsDirectTerminalNavigationWithoutAnExtraCardOrButton() {
-        var opened = 0
+    @Test fun oneTitleSupportsTerminalForwardNavigationOnceAndRearmsAfterBack() {
         var explored = 0
-        var played = 0
         val active = mutableStateOf(true)
-        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES.take(1), true, { opened++ }, { played++ },
+        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES.take(1), {},
             onSeeAll = { explored++; active.value = false }, active = active.value) } }
-        compose.onNodeWithTag("featured-under-layer", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("featured-page-indicator").assertDoesNotExist()
-        compose.onNodeWithTag("featured-see-all").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Details for Alpha").performClick()
-        compose.onNodeWithText("See all").assertDoesNotExist()
-        assertPosition(1, 1)
-        compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
-        assertPosition(1, 1)
-        compose.runOnIdle { assertEquals(1, opened); assertEquals(1, explored); assertEquals(0, played) }
-        // Returning to Home rearms discovery but retains the real title, including one-title libraries.
-        compose.runOnIdle { active.value = true }
-        compose.waitForIdle()
         compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
-        compose.runOnIdle { assertEquals(2, explored); assertEquals(0, played) }
-    }
-
-    @Test fun physicalRightSwipeAtLastRealTitleOpensOnceAndPreviousRemainsAccessibleAfterBack() {
-        val played = mutableListOf<String>()
-        val opened = mutableListOf<String>()
-        var explored = 0
-        val active = mutableStateOf(true)
-        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, true, { opened += it.id }, { played += it.id },
-            onSeeAll = { explored++; active.value = false }, active = active.value) } }
-        repeat(2) { assertTrue(action("Next featured card").action()); compose.waitForIdle() }
-        assertPosition(3, 3)
-        compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
-        assertPosition(3, 3)
-        compose.runOnIdle { assertEquals(1, explored); assertTrue(played.isEmpty()); assertTrue(opened.isEmpty()) }
-        // Extra pointer sequences while the page is away must not dispatch a second navigation.
-        compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight(); swipeLeft() }
+        compose.runOnIdle { assertEquals(1, explored) }
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
         compose.runOnIdle { assertEquals(1, explored); active.value = true }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Play Gamma").assertIsDisplayed()
-        assertTrue(action("Previous featured card").action())
+        assertPosition(1, 1)
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
+        compose.runOnIdle { assertEquals(1, explored) }
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertEquals(2, explored) }
+    }
+
+    @Test fun terminalLeftSwipeReturnsToLastRealTitleAndPreviousRemainsAvailable() {
+        var explored = 0
+        val active = mutableStateOf(true)
+        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, {},
+            onSeeAll = { explored++; active.value = false }, active = active.value) } }
+        repeat(2) { invokeAction("Next featured card") }
+        assertPosition(3, 3)
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertEquals(1, explored); active.value = true }
+        compose.waitForIdle()
+        assertPosition(3, 3)
+        compose.onNodeWithContentDescription("Details for Gamma").assertIsDisplayed()
+        invokeAction("Previous featured card")
         assertPosition(2, 3)
         compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
         assertPosition(1, 3)
-        // The first-card right edge still resists rather than opening releases.
         compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
         assertPosition(1, 3)
         compose.runOnIdle { assertEquals(1, explored) }
-        compose.onNodeWithContentDescription("Play Alpha").performClick()
-        compose.runOnIdle { assertEquals(listOf("alpha"), played) }
-        capture("hero-terminal-swipe-returned-real-title-local-fixture")
     }
 
-    @Test fun shortTerminalSwipeCancelsAndCatalogChangeCannotDispatchAStaleTerminal() {
-        val titles = mutableStateOf(TITLES)
+    @Test fun inactiveHeroBlocksDetailsAndExplorationAndReenablesWhenVisible() {
         var explored = 0
-        compose.setContent { AnimatedFixture { FeaturedCarousel(titles.value, true, {}, {},
-            onSeeAll = { explored++ }, selectedId = "gamma") } }
-        compose.onNodeWithTag("featured-pager").performTouchInput {
-            down(Offset(width * .40f, height * .45f))
-            moveTo(Offset(width * .52f, height * .45f), delayMillis = 600)
-            up()
-        }
-        assertPosition(3, 3)
-        compose.onNodeWithContentDescription("Play Gamma").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(0, explored) }
-        compose.onNodeWithTag("featured-pager").performTouchInput {
-            down(Offset(width * .20f, height * .45f)); moveTo(Offset(width * .65f, height * .45f))
-        }
-        compose.runOnIdle { titles.value = TITLES + TITLES[0].copy(id = "delta", title = "Delta") }
-        compose.waitForIdle()
-        compose.onNodeWithTag("featured-pager").performTouchInput { up() }
-        assertPosition(3, 4)
-        compose.runOnIdle { assertEquals(0, explored) }
-    }
-
-    @Test fun reducedMotionTerminalLeftSwipeNavigatesAndAccessibleExploreCannotDispatchTwice() {
-        var explored = 0
-        val active = mutableStateOf(true)
-        compose.setContent { AnimatedFixture {
-            CompositionLocalProvider(LocalMotionPolicy provides MotionPolicy(false)) {
-                FeaturedCarousel(TITLES.take(1), true, {}, {}, onSeeAll = { explored++; active.value = false }, active = active.value)
-            }
-        } }
+        val active = mutableStateOf(false)
+        compose.setContent { AnimatedFixture { FeaturedCarousel(TITLES, {},
+            onSeeAll = { explored++ }, active = active.value) } }
+        compose.onNodeWithContentDescription("Details for Alpha").assertIsNotEnabled()
+        compose.onNodeWithTag("featured-see-all").assertDoesNotExist()
         compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
-        assertPosition(1, 1)
-        compose.runOnIdle { assertEquals(1, explored); active.value = true }
+        assertPosition(1, 3)
+        compose.runOnIdle { assertEquals(0, explored); active.value = true }
         compose.waitForIdle()
         val explore = action("Explore all new releases")
-        compose.runOnIdle {
-            assertTrue(explore.action())
-            assertTrue(!explore.action())
-            assertEquals(2, explored)
-        }
-        compose.onNodeWithTag("featured-under-layer", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("featured-see-all").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(explore.action()); assertTrue(!explore.action()); assertEquals(1, explored) }
     }
 
     @Composable
-    private fun AnimatedFixture(durationMillis: Int = 260, content: @Composable () -> Unit) {
+    private fun AnimatedFixture(content: @Composable () -> Unit) {
         MojaLossTheme {
-            CompositionLocalProvider(LocalMotionPolicy provides MotionPolicy(true, transitionDurationMillis = durationMillis)) { content() }
+            CompositionLocalProvider(LocalMotionPolicy provides MotionPolicy(true, transitionDurationMillis = 260)) { content() }
         }
     }
 
+    private fun card(id: String) = compose.onNodeWithTag("featured-card-$id").fetchSemanticsNode()
     private fun assertPosition(page: Int, total: Int) = compose.onNodeWithTag("featured-pager")
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "New releases. Featured card $page of $total"))
-
-    private fun underBounds() = compose.onNodeWithTag("featured-under-layer", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-    private fun frontBounds() = compose.onNodeWithTag("featured-front-layer").fetchSemanticsNode().boundsInRoot
-    private fun underDescription() = compose.onNodeWithTag("featured-under-layer", useUnmergedTree = true)
-        .fetchSemanticsNode().config[SemanticsProperties.StateDescription]
     private fun action(label: String): CustomAccessibilityAction = compose.onNodeWithTag("featured-pager")
         .fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == label }
+    private fun invokeAction(label: String) {
+        val navigation = action(label)
+        compose.runOnIdle { assertTrue(navigation.action()) }
+        compose.waitForIdle()
+    }
 
     private fun capture(label: String) {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir,
-            "hero-stack-${BuildConfig.VERSION_NAME}-native-fixtures").apply { mkdirs() }
+            "hero-carousel-${BuildConfig.VERSION_NAME}-native-fixtures").apply { mkdirs() }
         val bitmap = compose.onRoot(useUnmergedTree = true).captureToImage().asAndroidBitmap()
         val sampled = mutableSetOf<Int>()
         for (y in 0 until bitmap.height step (bitmap.height / 64).coerceAtLeast(1))

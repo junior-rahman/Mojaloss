@@ -34,7 +34,6 @@ import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -56,6 +55,7 @@ class AppUpdateManager(
     private val app = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
     private val connection = AtomicReference<HttpURLConnection?>(null)
+    private val http = AppUpdateHttp(owner, repo)
     private val directory get() = File(app.cacheDir, "updates")
     private val installed get() = packageInfo(app.packageName)
     private val _state = MutableStateFlow(AppUpdateState(currentVersion = installed.versionName.orEmpty()))
@@ -78,7 +78,7 @@ class AppUpdateManager(
                 // Keep a completed APK across process recreation; fresh release metadata
                 // and all identity checks must still agree before it can be installed.
                 clearFiles(keepApks = true)
-                require(AppUpdatePolicy.validComponent(owner) && AppUpdatePolicy.validComponent(repo)) { "The update source is not configured." }
+                require(AppUpdatePolicy.knownRepository(owner, repo)) { "The update source is not configured." }
                 val release = withTimeout(60_000) { latestRelease() }
                 coroutineContext.ensureActive()
                 if (release.versionCode <= installed.code()) {
@@ -92,6 +92,9 @@ class AppUpdateManager(
                         installed.versionName.orEmpty(), release, downloadedBytes = if (recovered != null) release.size else 0,
                         totalBytes = release.size, message = if (recovered != null) "Your saved update is ready to install." else null))
                 }
+            } catch (_: NoPublishedUpdate) {
+                publish(token, AppUpdateState(AppUpdatePhase.NO_RELEASE, installed.versionName.orEmpty(),
+                    message = "No published update available. You can check again later."))
             } catch (_: TimeoutCancellationException) {
                 publish(token, _state.value.copy(phase = AppUpdatePhase.ERROR, message = "The update check took too long. Please try again."))
             } catch (cancelled: CancellationException) {
@@ -259,12 +262,15 @@ class AppUpdateManager(
         val manifest = assets.singleOrNull { it.string("name") == "update.json" } ?: error("This release has no app update information yet.")
         require(manifest.number("size") in 1..64 * 1024L) { "The update information is invalid." }
         val manifestUrl = manifest.string("browser_download_url")
-        require(AppUpdatePolicy.exactAssetUrl(manifestUrl, owner, repo, tag, "update.json")) { "The update information came from an unexpected source." }
+        require(AppUpdatePolicy.exactRepositoryAssetUrl(manifestUrl, tag, "update.json")) { "The update information came from an unexpected source." }
         val fields = json.parseToJsonElement(readText(manifestUrl, 64 * 1024, true)).jsonObject
+        require(fields.keys == setOf("versionCode", "versionName", "minSdk", "applicationId", "assetName", "size", "sha256", "notes")) {
+            "The update information has an unsupported format."
+        }
         val assetName = fields.string("assetName")
         val asset = assets.singleOrNull { it.string("name") == assetName } ?: error("The app update file is unavailable.")
         val url = asset.string("browser_download_url")
-        require(AppUpdatePolicy.exactAssetUrl(url, owner, repo, tag, assetName)) { "The update file came from an unexpected source." }
+        require(AppUpdatePolicy.exactRepositoryAssetUrl(url, tag, assetName)) { "The update file came from an unexpected source." }
         val size = fields.number("size")
         require(asset.number("size") == size) { "The update file size did not match its release." }
         val sha256 = fields.string("sha256").lowercase()
@@ -275,7 +281,7 @@ class AppUpdateManager(
         require(minSdk in 26..Int.MAX_VALUE.toLong()) { "The update Android version is invalid." }
         val release = AppUpdateRelease(fields.number("versionCode"), fields.string("versionName"), minSdk.toInt(),
             fields.string("applicationId"), assetName, size, sha256,
-            fields["notes"]?.jsonPrimitive?.contentOrNull?.take(20_000) ?: root["body"]?.jsonPrimitive?.contentOrNull.orEmpty().take(20_000),
+            fields.text("notes").also { require(it.length <= 20_000) { "The update notes are too large." } },
             url, "https://github.com/$owner/$repo/releases/tag/$tag")
         require(release.versionCode > 0 && release.versionCode <= Int.MAX_VALUE) { "The update version is invalid." }
         require(release.applicationId == app.packageName) { "This update is for a different app." }
@@ -296,52 +302,23 @@ class AppUpdateManager(
                     require(result.size() + read <= maximum) { "The update information is too large." }
                     result.write(buffer, 0, read)
                 }
+                require(response.contentLengthLong < 0 || result.size().toLong() == response.contentLengthLong) {
+                    "The update information was interrupted. Please check again."
+                }
                 result.toString(Charsets.UTF_8.name())
             }
         } finally { response.disconnect(); connection.compareAndSet(response, null) }
     }
 
     private suspend fun open(initial: String, allowRedirects: Boolean): HttpURLConnection {
-        var target = initial
-        repeat(5) { hop ->
-            coroutineContext.ensureActive()
-            if (allowRedirects) require(AppUpdatePolicy.allowedTransferUrl(target)) { "The update redirect was blocked." }
-            else require(target == "https://api.github.com/repos/$owner/$repo/releases/latest") { "The update source was blocked." }
-            val response = (URL(target).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 15_000; readTimeout = 20_000
-                setRequestProperty("Accept", if (allowRedirects) "application/octet-stream" else "application/vnd.github+json")
-                setRequestProperty("Accept-Encoding", "identity")
-                setRequestProperty("User-Agent", "MojaLoss-Android-Updater")
-                if (!allowRedirects) setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                useCaches = false
+        val requestContext = coroutineContext
+        return http.open(initial, transfer = allowRedirects, register = { response ->
+            synchronized(this) {
+                // Registration and cancellation remain atomic with cancel().
+                requestContext.ensureActive()
+                connection.set(response)
             }
-            try {
-                val requestContext = coroutineContext
-                synchronized(this) {
-                    // Register and cancellation-check atomically with cancel() so it cannot
-                    // miss a socket created immediately after the previous active check.
-                    requestContext.ensureActive()
-                    connection.set(response)
-                }
-                val code = response.responseCode
-                if (code in setOf(301, 302, 303, 307, 308)) {
-                    require(allowRedirects && hop < 4) { "The update redirect was blocked." }
-                    val next = response.getHeaderField("Location") ?: error("The update redirect was missing.")
-                    target = URL(URL(target), next).toString()
-                    response.disconnect(); connection.compareAndSet(response, null)
-                } else {
-                    if (code == 404) error("No published app update is available yet. Please try again later.")
-                    if (code == 403 || code == 429) error("The update server is busy. Please try again later.")
-                    require(code == 200) { "The update server could not finish this request. Please try again." }
-                    return response
-                }
-            } catch (failure: Exception) {
-                response.disconnect(); connection.compareAndSet(response, null)
-                throw failure
-            }
-        }
-        error("The update redirected too many times.")
+        }, release = { response -> connection.compareAndSet(response, null) })
     }
 
     @Suppress("DEPRECATION")
@@ -349,10 +326,15 @@ class AppUpdateManager(
         AppUpdatePolicy.validate(release, app.packageName, installed.code(), Build.VERSION.SDK_INT)
         require(file.length() == release.size) { "The downloaded update is incomplete. Download it again." }
         val digest = MessageDigest.getInstance("SHA-256")
+        var count = 0L
         file.inputStream().use { input -> val buffer = ByteArray(64 * 1024); while (true) {
             coroutineContext.ensureActive()
-            val read = input.read(buffer); if (read < 0) break; digest.update(buffer, 0, read)
+            val read = input.read(buffer); if (read < 0) break
+            count += read
+            require(count <= release.size) { "The downloaded update changed. Download it again." }
+            digest.update(buffer, 0, read)
         } }
+        require(count == release.size) { "The downloaded update is incomplete. Download it again." }
         require(hex(digest.digest()).equals(release.sha256, true)) { "The downloaded update changed. Download it again." }
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val archive = app.packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: error("This file is not a valid Android update.")
@@ -391,11 +373,15 @@ class AppUpdateManager(
         directory.listFiles()?.filter { (!keepApks && it.name.endsWith(".apk")) || it.name.endsWith(".part") }?.forEach { it.delete() }
     }
     @Synchronized private fun publish(token: Long, value: AppUpdateState) { if (token == generation) _state.value = value }
-    private fun JsonObject.string(name: String): String = this[name]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    private fun JsonObject.text(name: String): String = this[name]?.jsonPrimitive?.takeIf { it.isString }?.contentOrNull
+        ?: error("The update information has an invalid $name.")
+    private fun JsonObject.string(name: String): String = text(name).takeIf { it.isNotBlank() }
         ?: error("The update information is missing $name.")
-    private fun JsonObject.number(name: String): Long = this[name]?.jsonPrimitive?.longOrNull ?: error("The update information has an invalid $name.")
+    private fun JsonObject.number(name: String): Long = this[name]?.jsonPrimitive?.takeUnless { it.isString }?.longOrNull
+        ?: error("The update information has an invalid $name.")
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
     private fun safeMessage(failure: Exception): String = when (failure) {
+        is UpdateHttpFailure -> failure.message.orEmpty()
         is java.net.UnknownHostException -> "Could not reach the update server. Check your connection and try again."
         is java.net.SocketTimeoutException -> "The update server took too long. Please try again."
         is IOException -> "The update could not finish. Check your connection and device storage, then try again."

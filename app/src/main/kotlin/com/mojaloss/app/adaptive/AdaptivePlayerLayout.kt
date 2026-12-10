@@ -73,7 +73,10 @@ fun AdaptivePlayerLayout(
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val panes = playerPaneBounds(width, height, fold?.relativeTo(origin.x.roundToInt(), origin.y.roundToInt()), immersive)
+        // Overlay controls share the complete video rectangle in BOTH presentations.
+        // Reserving a second pane here shrank inline video to 65% of its own height.
+        val panes = playerPaneBounds(width, height, fold?.relativeTo(origin.x.roundToInt(), origin.y.roundToInt()),
+            immersive = immersive || controlsInVideo)
         // A separating hinge can leave the preferred pane too small for readable transport.
         // Move both stable slots into the other valid pane when it offers more room; never
         // draw over the hinge. If neither fits, feature-owned compact/scrollable controls apply.

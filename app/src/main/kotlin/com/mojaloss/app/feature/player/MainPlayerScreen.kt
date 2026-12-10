@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.accessibility.AccessibilityManager
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -13,10 +14,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Pause
@@ -41,6 +48,9 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import com.mojaloss.core.model.EpisodeNavigationState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,6 +98,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
@@ -109,24 +120,37 @@ import kotlin.math.roundToInt
 
 @UnstableApi
 @Composable
-fun MainPlayerScreen(controller: Media3MainPlayerController, onBack: () -> Unit, onReplay: () -> Unit) {
+fun MainPlayerScreen(
+    controller: Media3MainPlayerController,
+    onBack: () -> Unit,
+    onReplay: () -> Unit,
+    episodeNavigation: EpisodeNavigationState = EpisodeNavigationState(),
+    episodeSwitching: Boolean = false,
+    onPreviousEpisode: () -> Unit = {},
+    onNextEpisode: () -> Unit = {},
+    onRetryEpisodes: () -> Unit = {},
+    fullscreen: Boolean = true,
+    onFullscreenChanged: ((Boolean) -> Unit)? = null,
+    retainedSurface: RetainedPlayerSurface? = null,
+    lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current,
+) {
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
     val audio by controller.audioOptions.collectAsStateWithLifecycle()
     val subtitles by controller.subtitleOptions.collectAsStateWithLifecycle()
-    val owner = LocalLifecycleOwner.current
+    val owner = lifecycleOwner
     val context = LocalContext.current
-    val activity = remember(context) { context.playerActivity() }
-    val device = remember(activity, context) { PlayerDeviceLevels(context, activity) }
-    var brightness by remember(device) { mutableStateOf(device.brightness()) }
-    var volume by remember(device) { mutableStateOf(device.volume()) }
     val picturePreferences = remember(context) { context.getSharedPreferences("player-presentation", Context.MODE_PRIVATE) }
     var pictureModeName by rememberSaveable { mutableStateOf(PlayerPictureMode.fromName(picturePreferences.getString("picture-mode", null)).name) }
     val pictureMode = PlayerPictureMode.fromName(pictureModeName)
-    val screenBindings = remember(controller) { mutableMapOf<PlayerView, PlayerScreenOnBinding>() }
-    DisposableEffect(controller) {
-        onDispose { screenBindings.values.forEach(PlayerScreenOnBinding::close); screenBindings.clear() }
+    val surface = remember(controller, retainedSurface, context) {
+        retainedSurface ?: RetainedPlayerSurface(context, controller.exoPlayer)
     }
-    DisposableEffect(device) { onDispose { device.restoreBrightness() } }
+    val device = surface.deviceLevels
+    var brightness by remember(device) { mutableStateOf(device.brightness()) }
+    var volume by remember(device) { mutableStateOf(device.volume()) }
+    DisposableEffect(surface, retainedSurface) {
+        onDispose { if (retainedSurface == null) surface.close() }
+    }
     DisposableEffect(controller, owner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -139,15 +163,17 @@ fun MainPlayerScreen(controller: Media3MainPlayerController, onBack: () -> Unit,
         controller.setAppActive(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         onDispose {
             owner.lifecycle.removeObserver(observer)
-            // Navigation owns the retained session. Backgrounding never resumes automatically.
-            controller.setAppActive(false)
+            // The shell owns session exit. Replacing a presentation must not
+            // pause/reprepare the retained controller or close a supplied surface.
         }
     }
     MainPlayerContent(
         title = controller.mediaTitle, snapshot = snapshot, audio = audio, subtitles = subtitles,
         canSeek = controller.exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
         canRetry = controller.canRetry,
-        onBack = { controller.pause(); onBack() },
+        onBack = onBack, fullscreen = fullscreen, onFullscreenChanged = onFullscreenChanged,
+        episodeNavigation = episodeNavigation, episodeSwitching = episodeSwitching,
+        onPreviousEpisode = onPreviousEpisode, onNextEpisode = onNextEpisode, onRetryEpisodes = onRetryEpisodes,
         onPlayPause = {
             if (snapshot.phase == PlaybackPhase.ENDED) onReplay()
             else if (snapshot.phase == PlaybackPhase.PLAYING || snapshot.phase == PlaybackPhase.BUFFERING) controller.pause()
@@ -169,23 +195,12 @@ fun MainPlayerScreen(controller: Media3MainPlayerController, onBack: () -> Unit,
         video = {
             AndroidView(
                 modifier = Modifier.fillMaxSize().background(Color.Black),
-                factory = { viewContext -> PlayerView(viewContext).apply {
-                    player = controller.exoPlayer
-                    useController = false
-                    resizeMode = pictureMode.resizeMode
-                    setKeepContentOnPlayerReset(false)
-                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    screenBindings[this] = PlayerScreenOnBinding(this, controller.exoPlayer)
-                } },
-                update = { view ->
-                    if (view.player !== controller.exoPlayer) {
-                        screenBindings.remove(view)?.close()
-                        view.player = controller.exoPlayer
-                    }
-                    if (view !in screenBindings) screenBindings[view] = PlayerScreenOnBinding(view, controller.exoPlayer)
-                    view.resizeMode = pictureMode.resizeMode
+                factory = { viewContext -> FrameLayout(viewContext) },
+                update = { host ->
+                    surface.acquire(host)
+                    if (surface.view.parent === host) surface.view.resizeMode = pictureMode.resizeMode
                 },
-                onRelease = { screenBindings.remove(it)?.close(); it.keepScreenOn = false; it.player = null }
+                onRelease = surface::release,
             )
         }
     )
@@ -221,6 +236,13 @@ internal fun MainPlayerContent(
     volume: Float? = null,
     onVolume: (Float) -> Unit = {},
     hideAfterMillis: Long = 12_000,
+    episodeNavigation: EpisodeNavigationState = EpisodeNavigationState(),
+    episodeSwitching: Boolean = false,
+    onPreviousEpisode: () -> Unit = {},
+    onNextEpisode: () -> Unit = {},
+    onRetryEpisodes: () -> Unit = {},
+    fullscreen: Boolean = true,
+    onFullscreenChanged: ((Boolean) -> Unit)? = null,
     readDeviceLevels: (() -> Pair<Float?, Float?>)? = null,
     video: @Composable (() -> Unit) -> Unit,
 ) {
@@ -268,7 +290,15 @@ internal fun MainPlayerContent(
     val currentToggle by rememberUpdatedState(toggle)
     val currentSeekBy by rememberUpdatedState(seekBy)
     val showControls = !locked && (controlsVisible || accessibilityEnabled || snapshot.phase != PlaybackPhase.PLAYING)
-    ImmersivePlayerWindow()
+    val leavePresentation: () -> Unit = {
+        if (fullscreen && onFullscreenChanged != null) onFullscreenChanged(false) else onBack()
+    }
+    if (fullscreen) ImmersivePlayerWindow()
+    LaunchedEffect(fullscreen) {
+        // Locks and in-progress gesture previews belong to the old bounds, not the session.
+        locked = false; preview = null; gestureActive = false; dragPosition = null
+        controlsVisible = true
+    }
     LaunchedEffect(snapshot.phase) {
         // Lock protects an active viewing session, not a failed or completed one.
         // Recovery and replay must remain visible without guessing why the video stopped.
@@ -278,12 +308,12 @@ internal fun MainPlayerContent(
             reveal()
         }
     }
-    BackHandler {
+    BackHandler(enabled = true) {
         when {
             locked -> { locked = false; reveal() }
             pictureSizeOpen -> { pictureSizeOpen = false; reveal() }
             optionsOpen -> { optionsOpen = false; reveal() }
-            else -> onBack()
+            else -> leavePresentation()
         }
     }
     LaunchedEffect(controlsVisible, snapshot.phase, optionsOpen, pictureSizeOpen, dragPosition != null, gestureActive,
@@ -298,8 +328,12 @@ internal fun MainPlayerContent(
         if (shortFeedback != null) { delay(1_200); shortFeedback = null }
     }
     AdaptivePlayerLayout(
-        modifier = Modifier.fillMaxSize().background(Color.Black), fold = fold,
-        immersive = true, controlsInVideo = true,
+        modifier = Modifier.fillMaxSize().background(Color.Black)
+            .testTag(if (fullscreen) "player-fullscreen" else "player-inline"), fold = if (fullscreen) fold else null,
+        immersive = fullscreen, controlsInVideo = true,
+        // The title already owns its content insets. An inline poster must not acquire
+        // window status/navigation padding inside its bounded video rectangle.
+        controlInsets = if (fullscreen) WindowInsets.safeDrawing.union(WindowInsets.ime) else WindowInsets(0, 0, 0, 0),
         video = {
             Box(Modifier.fillMaxSize().background(Color.Black).testTag("main-video").semantics {
                 onClick(if (locked) "Unlock controls" else "Show or hide playback controls") {
@@ -332,7 +366,7 @@ internal fun MainPlayerContent(
                             onDoubleTap = { point -> if (!locked) currentSeekBy(if (point.x < size.width / 2f) -10_000 else 10_000) }
                         )
                     }
-                    .pointerInput(snapshot.mediaId, locked, gestureViewport) {
+                    .then(if (fullscreen) Modifier.pointerInput(snapshot.mediaId, locked, gestureViewport) {
                         var start = Offset.Zero
                         var delta = Offset.Zero
                         var axis: GestureAxis? = null
@@ -384,7 +418,34 @@ internal fun MainPlayerContent(
                             },
                             onDragCancel = { preview = null; gestureActive = false; reveal() }
                         )
-                    })
+                    } else Modifier.pointerInput(snapshot.mediaId, locked, gestureViewport) {
+                        var base = 0L
+                        var duration = 0L
+                        var distance = 0f
+                        var startViewport = IntSize.Zero
+                        // Horizontal-only detection yields vertical movement to the title
+                        // page's scroll parent. Inline video never changes device levels.
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                base = currentSnapshot.positionMs; duration = currentSnapshot.durationMs
+                                distance = 0f; startViewport = size
+                                if (!locked && currentSeekEnabled) { gestureActive = true; reveal() }
+                            },
+                            onHorizontalDrag = { change, delta ->
+                                if (!locked && currentSeekEnabled && startViewport == size && size == gestureViewport) {
+                                    change.consume(); distance += delta
+                                    preview = GesturePreview(GestureAxis.SEEK,
+                                        position = gestureSeekPreview(base, duration, distance, size.width.toFloat()))
+                                }
+                            },
+                            onDragEnd = {
+                                if (!locked && currentSeekEnabled && startViewport == size && size == gestureViewport)
+                                    preview?.takeIf { it.axis == GestureAxis.SEEK }?.let { currentSeek(it.position) }
+                                preview = null; gestureActive = false; reveal()
+                            },
+                            onDragCancel = { preview = null; gestureActive = false; reveal() },
+                        )
+                    }))
             }
         },
         controls = {
@@ -393,7 +454,7 @@ internal fun MainPlayerContent(
                 val paneWidth = maxWidth
                 val narrowPane = paneWidth < 288.dp
                 val scrollableFallback = paneWidth < 144.dp || paneHeight < 96.dp
-                val compact = paneHeight < 260.dp || narrowPane
+                val compact = paneHeight < 260.dp || paneWidth < 360.dp
                 val compactTimeWidth = (paneWidth - 80.dp).coerceIn(48.dp, 160.dp)
                 val shortPane = paneHeight < 200.dp && snapshot.phase != PlaybackPhase.ERROR
                 if (locked) IconButton(onClick = { locked = false; reveal() },
@@ -402,7 +463,11 @@ internal fun MainPlayerContent(
                 }
                 if (showControls) {
                     val backButton: @Composable () -> Unit = {
-                        IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back to title", tint = Color.White) }
+                        IconButton(onClick = leavePresentation) {
+                            Icon(if (fullscreen && onFullscreenChanged != null) Icons.Outlined.FullscreenExit else Icons.Outlined.ArrowBack,
+                                if (fullscreen && onFullscreenChanged != null) "Exit full screen"
+                                else if (fullscreen) "Back to title" else "Close video", tint = Color.White)
+                        }
                     }
                     val lockButton: @Composable () -> Unit = {
                         val lockEnabled = snapshot.phase != PlaybackPhase.ERROR && snapshot.phase != PlaybackPhase.ENDED
@@ -426,6 +491,24 @@ internal fun MainPlayerContent(
                     val optionsButton: @Composable () -> Unit = {
                         IconButton(onClick = { reveal(); optionsOpen = true }) {
                             Icon(Icons.Outlined.Settings, "Playback options", tint = Color.White)
+                        }
+                    }
+                    val previousButton: @Composable () -> Unit = {
+                        if (episodeNavigation.currentId == snapshot.mediaId && episodeNavigation.currentId != null) {
+                            val enabled = episodeNavigation.previous?.isPlayable == true && !episodeSwitching && !episodeNavigation.loading
+                            IconButton(onClick = { reveal(); onPreviousEpisode() }, enabled = enabled,
+                                modifier = Modifier.testTag("previous-episode")) {
+                                Icon(Icons.Outlined.SkipPrevious, "Previous episode", tint = Color.White.copy(alpha = if (enabled) 1f else .4f))
+                            }
+                        }
+                    }
+                    val nextButton: @Composable () -> Unit = {
+                        if (episodeNavigation.currentId == snapshot.mediaId && episodeNavigation.currentId != null) {
+                            val enabled = episodeNavigation.next?.isPlayable == true && !episodeSwitching && !episodeNavigation.loading
+                            IconButton(onClick = { reveal(); onNextEpisode() }, enabled = enabled,
+                                modifier = Modifier.testTag("next-episode")) {
+                                Icon(Icons.Outlined.SkipNext, "Next episode", tint = Color.White.copy(alpha = if (enabled) 1f else .4f))
+                            }
                         }
                     }
                     val pauseButton: @Composable () -> Unit = {
@@ -466,7 +549,48 @@ internal fun MainPlayerContent(
                         PlaybackPhase.IDLE -> "Choose a video to play"
                         else -> null
                     }
-                    Box(Modifier.fillMaxSize().testTag("playback-controls")) {
+                    if (!fullscreen) {
+                        Box(Modifier.fillMaxSize().testTag("playback-controls")) {
+                            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                .background(playerControlGradient(top = true)), verticalAlignment = Alignment.CenterVertically) {
+                                backButton()
+                                if (paneHeight < 144.dp) {
+                                    // Cinema-aspect inline video is short: retain episode navigation
+                                    // in the top row instead of hiding it with the centre transport.
+                                    if (paneWidth >= 288.dp) previousButton()
+                                    pauseButton()
+                                    if (paneWidth >= 288.dp) nextButton()
+                                }
+                                Text(title, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                optionsButton()
+                            }
+                            if (paneHeight >= 144.dp && snapshot.phase != PlaybackPhase.ERROR) {
+                                Row(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .35f), MaterialTheme.shapes.extraLarge),
+                                    verticalAlignment = Alignment.CenterVertically) { previousButton(); pauseButton(); nextButton() }
+                            }
+                            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(playerControlGradient())) {
+                                if (message != null) Text(message, Modifier.padding(horizontal = 12.dp), color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (snapshot.phase == PlaybackPhase.ERROR && canRetry)
+                                    TextButton(onClick = { reveal(); onRetry() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text("Retry once", color = Color.White)
+                                    }
+                                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    if (snapshot.durationMs > 0) seekSlider(Modifier.weight(1f))
+                                    else Spacer(Modifier.weight(1f))
+                                    if (paneWidth >= 360.dp && snapshot.durationMs > 0)
+                                        Text(timeLabel(displayedPosition.toLong()), Modifier.padding(start = 8.dp)
+                                            .testTag("playback-time"), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                    if (onFullscreenChanged != null) IconButton(onClick = { onFullscreenChanged(true) },
+                                        modifier = Modifier.testTag("enter-fullscreen")) {
+                                        Icon(Icons.Outlined.Fullscreen, "Full screen", tint = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    } else Box(Modifier.fillMaxSize().testTag("playback-controls")) {
                         if (scrollableFallback) {
                             // A genuinely constrained pane keeps full-size targets reachable by
                             // scrolling instead of clipping them or borrowing space across a hinge.
@@ -513,11 +637,13 @@ internal fun MainPlayerContent(
                             if (snapshot.phase != PlaybackPhase.ERROR) {
                                 Row(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .30f), MaterialTheme.shapes.extraLarge),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 20.dp)) {
-                                    IconButton(onClick = { reveal(); seekBy(-10_000) }, enabled = seekEnabled) {
+                                    if (paneWidth >= 240.dp) IconButton(onClick = { reveal(); seekBy(-10_000) }, enabled = seekEnabled) {
                                         Icon(Icons.Outlined.Replay10, "Back 10 seconds", tint = Color.White.copy(alpha = if (seekEnabled) 1f else .4f))
                                     }
+                                    previousButton()
                                     pauseButton()
-                                    IconButton(onClick = { reveal(); seekBy(10_000) }, enabled = seekEnabled) {
+                                    nextButton()
+                                    if (paneWidth >= 240.dp) IconButton(onClick = { reveal(); seekBy(10_000) }, enabled = seekEnabled) {
                                         Icon(Icons.Outlined.Forward10, "Forward 10 seconds", tint = Color.White.copy(alpha = if (seekEnabled) 1f else .4f))
                                     }
                                 }
@@ -585,7 +711,7 @@ internal fun MainPlayerContent(
     if (pictureSizeOpen) {
         ModalBottomSheet(onDismissRequest = { pictureSizeOpen = false; reveal() },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            ImmersivePlayerSheetWindow()
+            if (fullscreen) ImmersivePlayerSheetWindow()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PictureSizeChoices(pictureMode) { mode -> onPictureMode(mode); pictureSizeOpen = false; reveal() }
@@ -596,11 +722,23 @@ internal fun MainPlayerContent(
     if (optionsOpen) {
         ModalBottomSheet(onDismissRequest = { optionsOpen = false; reveal() },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            ImmersivePlayerSheetWindow()
+            if (fullscreen) ImmersivePlayerSheetWindow()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Playback options", style = MaterialTheme.typography.titleLarge)
-                if (secondaryActionsInOptions) {
+                if (episodeNavigation.currentId == snapshot.mediaId && episodeNavigation.currentId != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = { optionsOpen = false; onPreviousEpisode() },
+                        enabled = episodeNavigation.previous?.isPlayable == true && !episodeSwitching && !episodeNavigation.loading) { Text("Previous episode") }
+                    TextButton(onClick = { optionsOpen = false; onNextEpisode() },
+                        enabled = episodeNavigation.next?.isPlayable == true && !episodeSwitching && !episodeNavigation.loading) { Text("Next episode") }
+                }
+                episodeNavigation.message?.let { message ->
+                    Text(message)
+                    TextButton(onClick = onRetryEpisodes) { Text("Retry episode controls") }
+                }
+            }
+            if (fullscreen && secondaryActionsInOptions) {
                     TextButton(enabled = snapshot.phase != PlaybackPhase.ERROR && snapshot.phase != PlaybackPhase.ENDED,
                         onClick = { preview = null; shortFeedback = null; gestureActive = false; dragPosition = null; locked = true; optionsOpen = false },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "Lock controls" }) { Text("Lock controls") }
@@ -712,7 +850,7 @@ private fun rememberAccessibilityActive(): Boolean {
     return enabled
 }
 
-private tailrec fun Context.playerActivity(): Activity? = when (this) {
+internal tailrec fun Context.playerActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> if (baseContext !== this) baseContext.playerActivity() else null
     else -> null

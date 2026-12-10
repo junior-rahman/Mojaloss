@@ -1,6 +1,8 @@
 package com.mojaloss.app.feature.player
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
@@ -35,7 +37,21 @@ internal fun ImmersivePlayerWindow() {
             if (event == Lifecycle.Event.ON_RESUME) session?.hideSystemBars()
         }
         owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer); session?.close() }
+        onDispose {
+            owner.lifecycle.removeObserver(observer); session?.close()
+        }
+    }
+}
+
+/** Owned by the presentation host, so episode switches retain one orientation session. */
+@Composable
+internal fun LandscapePlayerOrientation() {
+    val context = LocalContext.current
+    val activity = remember(context) { context.playerWindowActivity() }
+    DisposableEffect(activity) {
+        val previous = activity?.requestedOrientation
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { if (activity != null && previous != null) activity.requestedOrientation = previous }
     }
 }
 
@@ -94,6 +110,8 @@ internal class PlayerWindowImmersion(private val window: Window) : AutoCloseable
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
+    // Restore the exact IntDef value captured from this same Window before immersion.
+    @SuppressLint("WrongConstant")
     override fun close() {
         if (closed) return
         closed = true

@@ -89,7 +89,7 @@ fun AppUpdateScreen(
                             if (state.release != null) ForestButton("Try download again", onDownload, Modifier.fillMaxWidth())
                             else ForestButton("Try again", onCheck, Modifier.fillMaxWidth())
                         }
-                        AppUpdatePhase.IDLE, AppUpdatePhase.UP_TO_DATE -> ForestButton("Check for updates", onCheck, Modifier.fillMaxWidth())
+                        AppUpdatePhase.IDLE, AppUpdatePhase.NO_RELEASE, AppUpdatePhase.UP_TO_DATE -> ForestButton("Check for updates", onCheck, Modifier.fillMaxWidth())
                     }
                     state.message?.takeIf { it.isNotBlank() }?.let {
                         Text(it, color = if (state.phase == AppUpdatePhase.ERROR) MojaLossColors.Error else MojaLossColors.SecondaryInk,
@@ -114,6 +114,7 @@ fun AppUpdateScreen(
 private fun updateHeading(phase: AppUpdatePhase): String = when (phase) {
     AppUpdatePhase.IDLE -> "Keep your next watch smooth"
     AppUpdatePhase.CHECKING -> "Looking for an update"
+    AppUpdatePhase.NO_RELEASE -> "No published update available"
     AppUpdatePhase.UP_TO_DATE -> "You’re up to date"
     AppUpdatePhase.AVAILABLE -> "A new version is ready"
     AppUpdatePhase.DOWNLOADING -> "Downloading your update"

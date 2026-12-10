@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.MojaLoss" parent="Base.Theme.MojaLoss">
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

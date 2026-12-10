@@ -41,10 +41,14 @@ import androidx.navigation3.ui.NavDisplay
 import coil3.imageLoader
 import com.mojaloss.app.adaptive.AdaptiveContentPane
 import com.mojaloss.app.feature.player.MainPlayerScreen
+import com.mojaloss.app.feature.player.LandscapePlayerOrientation
+import com.mojaloss.app.feature.player.ImmersivePlayerWindow
+import com.mojaloss.app.feature.player.RetainedPlayerSurface
 import com.mojaloss.app.feature.player.TrailerScreen
 import com.mojaloss.app.feature.ui.*
 import com.mojaloss.app.update.AppUpdateScreen
 import com.mojaloss.core.model.*
+import com.mojaloss.core.player.PlayerDecoderWarmup
 import com.mojaloss.core.ui.*
 import com.mojaloss.core.ui.motion.*
 import kotlinx.serialization.Serializable
@@ -54,6 +58,7 @@ import kotlinx.coroutines.withContext
 
 @Serializable private data object ShellRoute : NavKey
 @Serializable private data class TitleRoute(val id: String) : NavKey
+@Serializable private data class CastRoute(val personId: String, val name: String) : NavKey
 @Serializable private data object SettingsRoute : NavKey
 @Serializable private data object DownloadsRoute : NavKey
 @Serializable private data object PlayerRoute : NavKey
@@ -72,19 +77,23 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi
 @Composable
-private fun MojaLossRoot(application: MojaLossApplication) {
+internal fun MojaLossRoot(application: MojaLossApplication, repositoryOverride: MediaRepository? = null,
+    playbackOfflineDataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
+    offlineDownloadsOverride: com.mojaloss.core.downloads.OfflineDownloads? = null) {
+    LaunchedEffect(application) { PlayerDecoderWarmup.start() }
     var preview by rememberSaveable { mutableStateOf(false) }
     var showAppUpdates by rememberSaveable { mutableStateOf(false) }
     val appUpdate by application.appUpdater.state.collectAsStateWithLifecycle()
     val activityContext = LocalContext.current
     fun openUpdates() { showAppUpdates = true; application.appUpdater.check() }
     val demo = remember(application) { PreviewProvider.create(application.appScope) }
-    val repository: MediaRepository = if (preview && demo != null) demo else application.repository
-    val factory = remember(repository) {
+    val repository: MediaRepository = repositoryOverride ?: if (preview && demo != null) demo else application.repository
+    val factory = remember(repository, playbackOfflineDataSourceFactory, offlineDownloadsOverride) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                AppViewModel(repository, application.applicationContext, if (preview) null else application.offlineDownloads,
+                AppViewModel(repository, application.applicationContext, if (preview) null else offlineDownloadsOverride ?: application.offlineDownloads,
+                    playbackOfflineDataSourceFactory = playbackOfflineDataSourceFactory,
                     reportingScope = application.appScope) as T
         }
     }
@@ -118,14 +127,19 @@ private fun MojaLossRoot(application: MojaLossApplication) {
     val episodeSections by model.episodeSections.collectAsStateWithLifecycle()
     val homeResume by model.homeResume.collectAsStateWithLifecycle()
     val platforms by model.platforms.collectAsStateWithLifecycle()
+    val platformPreview by model.platformPreview.collectAsStateWithLifecycle()
+    val profile by model.profile.collectAsStateWithLifecycle()
     val homeShelves by model.homeShelves.collectAsStateWithLifecycle()
     val seriesStarts by model.seriesStarts.collectAsStateWithLifecycle()
     val genres by model.genres.collectAsStateWithLifecycle()
     val preparingTitleId by model.preparingTitleId.collectAsStateWithLifecycle()
+    val episodeNavigation by model.episodeNavigation.collectAsStateWithLifecycle()
     val player by model.player.collectAsStateWithLifecycle()
+    val inlineVideoAspectRatio = player?.videoAspectRatio?.collectAsStateWithLifecycle()?.value ?: (16f / 9f)
+    val activePlaybackTitle by model.activePlaybackTitle.collectAsStateWithLifecycle()
     val downloadLibrary by model.downloadLibrary.collectAsStateWithLifecycle()
-    val downloadRequest by model.downloadRequest.collectAsStateWithLifecycle()
     val downloadPreparing by model.downloadPreparing.collectAsStateWithLifecycle()
+    val downloadFailure by model.downloadFailure.collectAsStateWithLifecycle()
     val homeRecentUploads by model.homeRecentUploads.collectAsStateWithLifecycle()
     val downloadingSeason by model.downloadingSeason.collectAsStateWithLifecycle()
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -185,10 +199,11 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                     var collectionName by rememberSaveable { mutableStateOf("") }
                     var query by rememberSaveable { mutableStateOf("") }
                     var kindName by rememberSaveable { mutableStateOf<String?>(null) }
-                    var genre by rememberSaveable { mutableStateOf<String?>(null) }
+                    var selectedGenres by rememberSaveable { mutableStateOf(emptyList<String>()) }
                     var year by rememberSaveable { mutableStateOf<Int?>(null) }
                     var sort by rememberSaveable { mutableStateOf("Release newest") }
-                    val filter = BrowseFilter(kindName?.let(MediaKind::valueOf), genre, year, sort)
+                    val filter = BrowseFilter(kindName?.let(MediaKind::valueOf), selectedGenres.toSet(), year, sort)
+                    var fullscreenPlayer by rememberSaveable { mutableStateOf(false) }
                     val holder = rememberSaveableStateHolder()
                     val snackbar = remember { SnackbarHostState() }
                     val shellVisible = stack.lastOrNull() == ShellRoute
@@ -199,33 +214,81 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                         model.setDownloadsVisible(stack.lastOrNull() == DownloadsRoute && appForeground)
                     }
                     DisposableEffect(model) { onDispose { model.setDownloadsVisible(false) } }
-                    SystemChrome(stack.lastOrNull() == PlayerRoute)
+                    if (fullscreenPlayer || stack.lastOrNull() == PlayerRoute) LandscapePlayerOrientation()
+                    SystemChrome(fullscreenPlayer || stack.lastOrNull() == PlayerRoute)
                     LaunchedEffect(homeVisible, connected?.scope, preview, foregroundEpoch) {
                         model.setHomeFeedActive(homeVisible && connected != null && !preview)
                     }
                     fun openGroup(group: PlatformCollection, selectedKind: MediaKind? = null, selectedSort: String = "Release newest") {
                         collectionId = group.id; collectionName = group.name
-                        kindName = selectedKind?.name; genre = null; year = null; sort = selectedSort
+                        kindName = selectedKind?.name; selectedGenres = emptyList(); year = null; sort = selectedSort
                         overlayName = Destination.BROWSE.name
                     }
                     fun explore() {
                         collectionId = null; collectionName = ""
-                        kindName = null; genre = null; year = null; sort = "Release newest"
+                        kindName = null; selectedGenres = emptyList(); year = null; sort = "Release newest"
                         overlayName = Destination.BROWSE.name
                     }
                     fun navigate(route: NavKey) { if (stack.lastOrNull() != route) stack.add(route) }
                     fun openTitle(title: MediaTitle) { model.rememberTitle(title); navigate(TitleRoute(title.id)) }
-                    fun playTitle(title: MediaTitle) { model.rememberTitle(title); model.play(title.id) }
+                    fun playTitle(title: MediaTitle) {
+                        model.rememberTitle(title)
+                        val parentId = title.seriesId?.takeIf { title.kind == MediaKind.EPISODE }
+                        val parent = parentId?.let(model::knownTitle)?.takeIf { it.kind == MediaKind.SERIES }
+                        // Actual episode metadata gives an immediate visible host even
+                        // when its parent has not loaded or cannot be fetched.
+                        navigate(TitleRoute(parent?.id ?: title.id))
+                        if (parentId != null && parent == null && connected != null && !preview) model.loadTitle(parentId)
+                        model.play(title.id)
+                    }
                     fun downloadTitle(title: MediaTitle) {
                         if (downloadLibrary.items.any { it.title.id == title.id }) navigate(DownloadsRoute)
-                        else model.requestDownload(title)
+                        else { requestDownloadNotification(); model.requestDownload(title) }
                     }
                     fun back() {
+                        if (fullscreenPlayer) { fullscreenPlayer = false; return }
+                        // Inline playback is a child of the title/season, not a navigation destination.
+                        if (stack.lastOrNull() is TitleRoute && (player != null || preparing)) {
+                            model.closePlayer(); return
+                        }
                         model.cancelPreparation()
-                        if (stack.lastOrNull() == PlayerRoute) model.closePlayer()
+                        if (stack.lastOrNull() is TitleRoute || stack.lastOrNull() == PlayerRoute) model.closePlayer()
                         if (stack.size > 1) stack.removeAt(stack.lastIndex)
                     }
-                    LaunchedEffect(player) { if (player != null) navigate(PlayerRoute) }
+                    LaunchedEffect(player, preparing) { if (player == null && !preparing) fullscreenPlayer = false }
+                    LaunchedEffect(details, activePlaybackTitle, stack.lastOrNull(), fullscreenPlayer) {
+                        val route = stack.lastOrNull() as? TitleRoute
+                        val media = activePlaybackTitle
+                        if (!fullscreenPlayer && media?.kind == MediaKind.EPISODE && route?.id == media.id) {
+                            val parent = media.seriesId?.let(model::knownTitle)?.takeIf { it.kind == MediaKind.SERIES }
+                            if (parent != null) stack[stack.lastIndex] = TitleRoute(parent.id)
+                        }
+                    }
+                    LaunchedEffect(stack.lastOrNull(), activePlaybackTitle, player, fullscreenPlayer) {
+                        val host = stack.lastOrNull() as? TitleRoute
+                        if (!fullscreenPlayer) player?.let { model.pausePlayerIfHidden(it, host?.id) }
+                    }
+                    // Nav entries and lazy items own separate compositions. Retain the
+                    // native surface and session instead of moving Compose slot groups.
+                    val retainedSurface = remember(player, activityContext) {
+                        player?.let { RetainedPlayerSurface(activityContext, it.exoPlayer) }
+                    }
+                    DisposableEffect(retainedSurface) {
+                        onDispose { retainedSurface?.close() }
+                    }
+                    val playerContent: @Composable (Boolean) -> Unit = { fullscreen ->
+                        player?.let { controller ->
+                            MainPlayerScreen(controller,
+                                onBack = { if (fullscreenPlayer) fullscreenPlayer = false else model.closePlayer() },
+                                onReplay = model::replayActive, fullscreen = fullscreen,
+                                episodeNavigation = episodeNavigation, episodeSwitching = preparing,
+                                onPreviousEpisode = { model.playAdjacentEpisode(false, controller.snapshot.value.mediaId) },
+                                onNextEpisode = { model.playAdjacentEpisode(true, controller.snapshot.value.mediaId) },
+                                onRetryEpisodes = { model.loadEpisodeNavigation() },
+                                onFullscreenChanged = { fullscreenPlayer = it },
+                                retainedSurface = retainedSurface, lifecycleOwner = lifecycleOwner)
+                        }
+                    }
                     LaunchedEffect(notice?.id) {
                         val event = notice ?: return@LaunchedEffect
                         val result = snackbar.showSnackbar(
@@ -237,7 +300,7 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                     }
                     Box(Modifier.fillMaxSize()) {
                         Column(Modifier.fillMaxSize()) {
-                            if (preview && stack.lastOrNull() != PlayerRoute) Surface(color = MojaLossColors.Sage) {
+                            if (preview && !fullscreenPlayer && stack.lastOrNull() != PlayerRoute) Surface(color = MojaLossColors.Sage) {
                                 Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Text("Design preview · Sample titles", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
@@ -266,7 +329,7 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                             val requestedQuery = when (destination) {
                                                 Destination.HOME -> homeQuery
                                                 Destination.BROWSE -> CatalogQuery(destination, filter.copy(
-                                                    genre = filter.genre?.trim()?.takeIf(String::isNotEmpty),
+                                                    genres = filter.canonicalGenres().toSet(),
                                                     sort = filter.sort.takeIf { it in setOf("Title", "Release newest", "Recently added") } ?: "Release newest"), parentId = collectionId)
                                                 Destination.SEARCH -> CatalogQuery(destination, search = query.trim().take(512))
                                                 Destination.MY_LIST -> CatalogQuery(destination)
@@ -313,6 +376,10 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                                                 onPlatformSelected = { collection ->
                                                                     openGroup(collection)
                                                                 },
+                                                                platformPreviewState = if (preview) null else platformPreview,
+                                                                onPlatformPreviewRequested = { collection, force ->
+                                                                    if (homeVisible && connected != null && !preview) model.loadPlatformPreview(collection.id, force)
+                                                                },
                                                                 shelfStates = if (preview) emptyMap() else homeShelves,
                                                                 onRequestShelf = { kind -> if (homeVisible && connected != null && !preview) {
                                                                     model.setHomeFeedActive(true); model.loadHomeShelf(kind)
@@ -332,7 +399,7 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                                                 onRequestRecentUploads = { if (homeVisible && connected != null && !preview) model.loadHomeRecentUploads() },
                                                                 onRecentUploadsSeeAll = {
                                                                     collectionId = null; collectionName = "Recently uploaded"
-                                                                    kindName = null; genre = null; year = null; sort = "Recently added"
+                                                                    kindName = null; selectedGenres = emptyList(); year = null; sort = "Recently added"
                                                                     overlayName = Destination.BROWSE.name
                                                                 })
                                                         }
@@ -354,7 +421,7 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                                         holder.SaveableStateProvider("sheet:$destination:${collectionId.orEmpty()}") {
                                                             when (destination) {
                                                                 Destination.BROWSE -> BrowseScreen(overlaySnapshot, filter,
-                                                                    onFilter = { kindName = it.kind?.name; genre = it.genre; year = it.year; sort = it.sort },
+                                                                    onFilter = { kindName = it.kind?.name; selectedGenres = it.canonicalGenres(); year = it.year; sort = it.sort },
                                                                     onTitle = ::openTitle, genreOptions = genres.genres, genreStatus = genres.status,
                                                                     genreError = genres.message, onRequestGenres = { kind, search -> model.loadGenres(kind, search) },
                                                                     heading = collectionName.ifBlank { "Explore" }, onClose = { overlayName = null })
@@ -424,13 +491,28 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                                                         status = if (connected == null) ContentStatus.OFFLINE else state.status,
                                                                         episode = state.episode?.let { it.copy(isPlayable = it.isPlayable && actionsAllowed) }) },
                                                                 onSeriesStartRetry = { if (connected == null) model.reconnect() else model.loadSeriesStart(route.id, force = true) },
-                                                                resumeEpisode = homeResume.titles.firstOrNull { it.seriesId == route.id && it.confirmedResumeMs > 0 }
+                                                                resumeEpisode = homeResume.titles.firstOrNull { it.seriesId == route.id && it.resumePositionMs > 0 }
                                                                     ?.let { it.copy(isPlayable = it.isPlayable && actionsAllowed) },
                                                                 downloads = downloadLibrary.items.associateBy { it.title.id },
                                                                 downloadPreparing = downloadPreparing,
                                                                 onDownload = if (preview || connected == null) null else ::downloadTitle,
                                                                 onDownloadSeason = if (preview || connected == null) null else ({ season -> seasonDownload = route.id to season }),
-                                                                isDownloadingSeason = downloadingSeason.any { it.startsWith("${route.id}:") })
+                                                                isDownloadingSeason = downloadingSeason.any { it.startsWith("${route.id}:") },
+                                                                onCast = { person -> person.id?.takeIf(String::isNotBlank)?.let { navigate(CastRoute(it, person.name)) } },
+                                                                playbackActive = activePlaybackTitle?.let { it.id == route.id || it.seriesId == route.id } == true ||
+                                                                    preparingTitleId?.let(model::knownTitle)?.let { it.id == route.id || it.seriesId == route.id } == true,
+                                                                inlineVideoAspectRatio = inlineVideoAspectRatio,
+                                                                inlinePlayer = if (!fullscreenPlayer && stack.lastOrNull() == route &&
+                                                                    (activePlaybackTitle?.let { it.id == route.id || it.seriesId == route.id } == true ||
+                                                                        preparingTitleId?.let(model::knownTitle)?.let { it.id == route.id || it.seriesId == route.id } == true))
+                                                                    ({
+                                                                        if (player != null) playerContent(false)
+                                                                        else Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Black) {
+                                                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                                                CircularProgressIndicator(Modifier.size(28.dp), color = androidx.compose.ui.graphics.Color.White)
+                                                                            }
+                                                                        }
+                                                                    }) else null)
                                                         }
                                                     }
                                                 } else Column(Modifier.padding(20.dp)) {
@@ -442,7 +524,31 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                                 }
                                             }
                                         }
+                                        entry<CastRoute> { route ->
+                                            var actorGenres by rememberSaveable(route.personId) { mutableStateOf(emptyList<String>()) }
+                                            var actorKind by rememberSaveable(route.personId) { mutableStateOf<String?>(null) }
+                                            var actorYear by rememberSaveable(route.personId) { mutableStateOf<Int?>(null) }
+                                            var actorSort by rememberSaveable(route.personId) { mutableStateOf("Release newest") }
+                                            val actorFilter = BrowseFilter(actorKind?.let(MediaKind::valueOf), actorGenres.toSet(), actorYear, actorSort)
+                                            val wanted = CatalogQuery(Destination.BROWSE, actorFilter, personId = route.personId)
+                                            val selected = if (catalog.query == wanted) catalog else repository.cachedCatalog(wanted)
+                                            val snapshot = (selected ?: CatalogSnapshot(query = wanted))
+                                                .copy(isConnectionVerified = connected != null, isDemo = preview)
+                                            LaunchedEffect(route.personId, wanted, connected?.scope, stack.lastOrNull()) {
+                                                if (stack.lastOrNull() == route && connected != null && !preview) model.showCatalog(wanted)
+                                            }
+                                            AdaptiveContentPane(Modifier.safeDrawingPadding()) {
+                                                holder.SaveableStateProvider("actor:${route.personId}") {
+                                                    BrowseScreen(snapshot, actorFilter,
+                                                        onFilter = { actorKind = it.kind?.name; actorGenres = it.canonicalGenres(); actorYear = it.year; actorSort = it.sort },
+                                                        onTitle = ::openTitle, genreOptions = genres.genres, genreStatus = genres.status,
+                                                        genreError = genres.message, onRequestGenres = { kind, search -> model.loadGenres(kind, search) },
+                                                        heading = route.name, subtitle = "Movies and series featuring ${route.name}", onClose = { back() })
+                                                }
+                                            }
+                                        }
                                         entry<SettingsRoute> {
+                                            LaunchedEffect(connected?.scope) { if (connected != null && !preview) model.loadProfile() }
                                             AdaptiveContentPane(Modifier.safeDrawingPadding()) {
                                                 SettingsScreen(preferences,
                                                     if (preview) "Design preview" else connected?.account?.displayName ?: restoring?.account?.displayName,
@@ -452,13 +558,23 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                                     onReconnect = model::reconnect,
                                                     onCheckUpdates = ::openUpdates,
                                                     appVersion = BuildConfig.VERSION_NAME,
-                                                    onCopyErrorReport = copyErrorReport)
+                                                    onCopyErrorReport = copyErrorReport,
+                                                    profileState = if (preview) null else profile,
+                                                    onProfileRefresh = if (preview) null else ({ model.loadProfile(force = true) }))
                                             }
                                         }
                                         entry<DownloadsRoute> {
                                             AdaptiveContentPane(Modifier.safeDrawingPadding()) {
                                                 DownloadsScreen(downloadLibrary, onClose = { back() },
-                                                    onPlay = { model.playDownload(it.id) },
+                                                    onPlay = {
+                                                        model.rememberTitle(it.title)
+                                                        // A cold offline episode may not have its parent series
+                                                        // cached. Host its actual saved metadata instead of a
+                                                        // blank parent screen while the video is already playing.
+                                                        val parent = it.title.seriesId?.let(model::knownTitle)
+                                                        navigate(TitleRoute(parent?.takeIf { title -> title.kind == MediaKind.SERIES }?.id ?: it.title.id))
+                                                        model.playDownload(it.id)
+                                                    },
                                                     onPause = { model.pauseDownload(it.id) },
                                                     onResume = { model.resumeDownload(it.id) },
                                                     onRetry = { model.retryDownload(it.id) },
@@ -470,7 +586,8 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                         entry<PlayerRoute>(metadata = mapOf(PLAYBACK_MOTION_KEY to true)) {
                                             val activePlayer = player
                                             if (activePlayer != null) MainPlayerScreen(activePlayer, onBack = { back() },
-                                                onReplay = model::replayActive)
+                                                onReplay = model::replayActive, retainedSurface = retainedSurface,
+                                                lifecycleOwner = lifecycleOwner)
                                             else Column(Modifier.padding(20.dp)) {
                                                 Text(if (preparing) "Preparing video…" else "Playback ended.")
                                                 TextButton(onClick = { back() }) { Text("Back to title") }
@@ -481,11 +598,29 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                 )
                             }
                         }
-                        downloadRequest?.let { source ->
-                            DownloadConfirmSheet(source, downloadLibrary.settings, downloadLibrary.usedBytes, downloadLibrary.freeBytes,
-                                onSettings = model::downloadSettings,
-                                onConfirm = { requestDownloadNotification(); model.confirmDownload() },
-                                onDismiss = model::dismissDownloadRequest)
+                        if (fullscreenPlayer) Box(Modifier.fillMaxSize().testTag("fullscreen-player-host")) {
+                            if (player != null) playerContent(true)
+                            else if (preparing) {
+                                ImmersivePlayerWindow()
+                                Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Black) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = androidx.compose.ui.graphics.Color.White)
+                                    }
+                                }
+                                androidx.activity.compose.BackHandler { fullscreenPlayer = false; model.cancelPreparation() }
+                            }
+                        }
+                        downloadFailure?.let { failure ->
+                            AlertDialog(onDismissRequest = model::dismissDownloadFailure,
+                                title = { Text("Download couldn’t start") },
+                                text = { Text(failure.message) },
+                                confirmButton = { TextButton(onClick = {
+                                    model.dismissDownloadFailure()
+                                    val saved = downloadLibrary.items.firstOrNull { it.title.id == failure.title.id }
+                                    if (saved != null) { navigate(DownloadsRoute); model.retryDownload(saved.id) }
+                                    else downloadTitle(failure.title)
+                                }) { Text("Retry") } },
+                                dismissButton = { TextButton(onClick = model::dismissDownloadFailure) { Text("Close") } })
                         }
                         seasonDownload?.let { (seriesId, season) ->
                             AlertDialog(onDismissRequest = { seasonDownload = null }, title = { Text("Download ${season.name}?") },
@@ -495,7 +630,7 @@ private fun MojaLossRoot(application: MojaLossApplication) {
                                 }) { Text("Download season") } },
                                 dismissButton = { TextButton(onClick = { seasonDownload = null }) { Text("Cancel") } })
                         }
-                        if (!sheetVisible && stack.lastOrNull() != PlayerRoute) SnackbarHost(snackbar,
+                        if (!sheetVisible && !fullscreenPlayer && stack.lastOrNull() != PlayerRoute) SnackbarHost(snackbar,
                             Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal = 12.dp,
                                 vertical = if (shellVisible) 88.dp else 12.dp))
                     }

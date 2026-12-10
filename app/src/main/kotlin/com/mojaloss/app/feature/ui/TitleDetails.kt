@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -62,6 +63,10 @@ fun TitleScreen(
     downloads: Map<String, DownloadItem> = emptyMap(), downloadPreparing: Set<String> = emptySet(),
     onDownload: ((MediaTitle) -> Unit)? = null, onDownloadSeason: ((SeasonOption) -> Unit)? = null,
     isDownloadingSeason: Boolean = false,
+    onCast: ((CastMember) -> Unit)? = null,
+    inlinePlayer: @Composable (() -> Unit)? = null,
+    playbackActive: Boolean = inlinePlayer != null,
+    inlineVideoAspectRatio: Float = 16f / 9f,
 ) {
     val listState = rememberLazyListState()
     val seasonRowState = rememberLazyListState()
@@ -70,6 +75,8 @@ fun TitleScreen(
         seasons = episodes.mapNotNull { it.seasonNumber }.distinct().sorted().map { SeasonOption("$it", it, "Season $it") }, seasonStatus = detailStatus)
     var previewSeason by rememberSaveable(title.id) { mutableStateOf<String?>(null) }
     var selectedEpisodeId by rememberSaveable(title.id) { mutableStateOf<String?>(null) }
+    var synopsisExpanded by rememberSaveable(title.id) { mutableStateOf(false) }
+    var synopsisOverflows by remember(title.id, title.synopsis) { mutableStateOf(false) }
     val selectedSeason = section.selectedSeason ?: section.seasons.firstOrNull { it.id == previewSeason } ?: section.seasons.firstOrNull()
     val visibleEpisodes = if (episodeState != null) section.titles else section.titles.filter { selectedSeason == null || it.seasonNumber == selectedSeason.number }
     fun scopedEpisode(candidate: MediaTitle?): MediaTitle? = candidate?.takeIf {
@@ -81,7 +88,7 @@ fun TitleScreen(
         ?: visibleEpisodes.firstOrNull { it.id == selectedEpisodeId }?.let(::scopedEpisode)
         ?: if (seriesStartState != null) {
             if (seriesStartState.status == ContentStatus.READY) scopedEpisode(seriesStartState.episode) else null
-        } else scopedEpisode(resumeEpisode)?.takeIf { it.confirmedResumeMs > 0 } ?: scopedEpisode(visibleEpisodes.firstOrNull())
+        } else scopedEpisode(resumeEpisode)?.takeIf { it.resumePositionMs > 0 } ?: scopedEpisode(visibleEpisodes.firstOrNull())
     } else null
     val target = if (title.kind == MediaKind.SERIES) selectedEpisode else title
     val preparing = isPreparing || preparingEpisodeId != null
@@ -96,7 +103,7 @@ fun TitleScreen(
         startFailed -> "Retry"
         target == null -> "No episodes"
         !target.isPlayable -> if (detailStatus == ContentStatus.LOADING) "Play" else "Unavailable"
-        target.confirmedResumeMs > 0 -> "Resume"
+        target.resumePositionMs > 0 -> "Resume"
         else -> "Play"
     }
     val primaryEnabled = !preparing && when {
@@ -116,6 +123,20 @@ fun TitleScreen(
     fun activateEpisode(episode: MediaTitle) { selectedEpisodeId = episode.id; onEpisodePlay(episode) }
     val canDemandEpisodes = title.kind == MediaKind.SERIES && detailStatus != ContentStatus.OFFLINE &&
         section.status == ContentStatus.READY && section.hasMore && !section.isLoadingMore
+    var beforePlayerIndex by rememberSaveable(title.id) { mutableIntStateOf(0) }
+    var beforePlayerOffset by rememberSaveable(title.id) { mutableIntStateOf(0) }
+    var wasPlayingInline by rememberSaveable(title.id) { mutableStateOf(false) }
+    LaunchedEffect(playbackActive) {
+        if (playbackActive && !wasPlayingInline) {
+            beforePlayerIndex = listState.firstVisibleItemIndex
+            beforePlayerOffset = listState.firstVisibleItemScrollOffset
+            wasPlayingInline = true
+            listState.scrollToItem(0)
+        } else if (!playbackActive && wasPlayingInline) {
+            wasPlayingInline = false
+            listState.scrollToItem(beforePlayerIndex, beforePlayerOffset)
+        }
+    }
     ObserveEpisodeDemand(listState, "${title.id}:${selectedSeason?.id}", visibleEpisodes,
         canDemandEpisodes, onEpisodeLoadMore)
     ObserveSectionDemand(seasonRowState, "${title.id}:seasons", detailStatus != ContentStatus.OFFLINE &&
@@ -126,7 +147,7 @@ fun TitleScreen(
             if (section.hasMoreSeasons && !section.isLoadingMoreSeasons && section.seasonStatus == ContentStatus.READY && onSeasonLoadMore != null)
                 add(CustomAccessibilityAction("Load next seasons") { onSeasonLoadMore(); true })
         }
-    }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "back") { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ArrowBack, "Back", tint = MojaLossColors.Forest) }
             Text(if (title.kind == MediaKind.SERIES) "Series" else "Title details", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
@@ -136,7 +157,8 @@ fun TitleScreen(
                 preparing || startPending, activatePrimary, { onSave(!favorite.confirmed) }, canSave,
                 onTrailer, { onPlay(true) }, adaptive.heroArtworkMaxHeightDp,
                 seriesStartState?.message?.takeIf { startFailed },
-                target?.takeIf { it.kind != MediaKind.SERIES }, downloads, downloadPreparing, onDownload)
+                target?.takeIf { it.kind != MediaKind.SERIES }, downloads, downloadPreparing, onDownload, inlinePlayer,
+                inlineVideoAspectRatio)
         }
         item(key = "synopsis") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeading("Synopsis")
@@ -145,8 +167,13 @@ fun TitleScreen(
                 Text(title.synopsis.ifBlank { when (detailStatus) {
                     ContentStatus.ERROR, ContentStatus.OFFLINE -> "Synopsis could not load. Reconnect or retry this title to update it."
                     ContentStatus.LOADING, ContentStatus.READY -> "A synopsis is not available for this title yet."
-                } }, style = MaterialTheme.typography.bodyLarge, color = MojaLossColors.SecondaryInk)
+                } }, style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk,
+                    maxLines = if (synopsisExpanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!synopsisExpanded) synopsisOverflows = it.hasVisualOverflow })
             }
+            if (synopsisExpanded || synopsisOverflows) TextButton(onClick = { synopsisExpanded = !synopsisExpanded },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("details-synopsis-toggle"),
+                contentPadding = PaddingValues(horizontal = 0.dp)) { Text(if (synopsisExpanded) "Show less" else "Read more") }
         } }
         if (title.kind == MediaKind.SERIES) {
             item(key = "season-picker") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -211,7 +238,7 @@ fun TitleScreen(
         if (title.cast.isNotEmpty() || detailStatus != ContentStatus.READY) item(key = "cast") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeading("Cast")
-                if (title.cast.isNotEmpty()) DetailArrival("cast:${title.id}") { CastCards(title.cast) }
+                if (title.cast.isNotEmpty()) DetailArrival("cast:${title.id}") { CastCards(title.cast, onCast) }
                 else if (detailStatus == ContentStatus.LOADING) CastSkeletons()
                 else Text("Cast could not load. Retry this title to update it.",
                     style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
@@ -237,6 +264,8 @@ private fun DetailArtworkCard(
     onTrailer: () -> Unit, onFromStart: () -> Unit, artworkMaxHeightDp: Float, startError: String?,
     downloadTarget: MediaTitle?, downloads: Map<String, DownloadItem>, downloadPreparing: Set<String>,
     onDownload: ((MediaTitle) -> Unit)?,
+    inlinePlayer: @Composable (() -> Unit)?,
+    inlineVideoAspectRatio: Float,
 ) {
     val current = episode ?: title
     val art = episode?.takeIf { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() } ?: title
@@ -251,36 +280,45 @@ private fun DetailArtworkCard(
             // reserving an unused portrait-shaped canvas underneath the final action.
             Layout(modifier = Modifier.fillMaxWidth(), content = {
                 Box(Modifier.fillMaxWidth().height(artworkWidth * 4f / 3f)) {
-                    TitleArtwork(art, Modifier.matchParentSize().testTag("details-artwork-image-${art.id}"), backdrop = true)
+                    if (inlinePlayer == null) TitleArtwork(art, Modifier.matchParentSize().testTag("details-artwork-image-${art.id}"), backdrop = true)
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                         0f to Color.Transparent, .28f to PhotoScrim.copy(alpha = .12f),
                         .43f to PhotoScrim.copy(alpha = .78f), .78f to PhotoScrim.copy(alpha = .94f), 1f to PhotoScrim)))
                 }
                 Column(Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth().height(minOf(artworkWidth * 9f / 16f, artworkMaxHeightDp.dp).coerceAtLeast(48.dp))
+                    if (inlinePlayer != null) Box(Modifier.fillMaxWidth()
+                        .aspectRatio(inlineVideoAspectRatio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f))
+                        .testTag("details-inline-player")) { inlinePlayer() }
+                    else Box(Modifier.fillMaxWidth().height(minOf(artworkWidth * 9f / 16f, artworkMaxHeightDp.dp).coerceAtLeast(48.dp))
                         .testTag("details-artwork-play").clickable(enabled = primaryEnabled,
                             onClickLabel = primaryDescription, onClick = onPrimary)
                         .semantics { contentDescription = "Artwork for ${current.title}" })
-                    Column(Modifier.fillMaxWidth().padding(14.dp).testTag("details-action-overlay"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(title.title, style = MaterialTheme.typography.headlineMedium, color = Color.White,
+                    Column(Modifier.fillMaxWidth().padding(12.dp).testTag("details-action-overlay"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title.title, style = MaterialTheme.typography.headlineSmall, color = Color.White,
                             modifier = Modifier.testTag("details-title").semantics { heading() })
-                        Text(listOfNotNull(if (title.isUpcoming) "Upcoming" else "Released", title.year?.toString(),
+                        Text(listOfNotNull(if (title.isUpcoming) "Upcoming" else null, title.year?.toString(),
                             title.genre.takeIf(String::isNotBlank), durationLabel(title.runtimeMs).takeIf(String::isNotBlank)).joinToString(" · "),
                             style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = .9f))
                         episode?.let { Text(listOfNotNull(it.seasonNumber?.let { n -> "Season $n" },
                             it.episodeNumber?.let { n -> "Episode $n" }, it.title).joinToString(" · "),
                             style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .92f),
                             modifier = Modifier.testTag("details-episode-caption")) }
-                        if (current.confirmedResumeMs > 0 && current.runtimeMs > 0) {
-                            LinearProgressIndicator(progress = { (current.confirmedResumeMs.toFloat() / current.runtimeMs).coerceIn(0f, 1f) },
+                        if (inlinePlayer == null && current.resumePositionMs > 0 && current.runtimeMs > 0) {
+                            LinearProgressIndicator(progress = { (current.resumePositionMs.toFloat() / current.runtimeMs).coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth().height(3.dp).testTag("details-confirmed-progress"),
                                 color = Color(0xFFB4D2BD), trackColor = Color.White.copy(alpha = .2f))
-                            Text("${((current.runtimeMs - current.confirmedResumeMs).coerceAtLeast(0) / 60_000)} min left",
+                            Text("${((current.runtimeMs - current.resumePositionMs).coerceAtLeast(0) / 60_000)} min left",
                                 style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = .9f))
                         }
-                        if (verticalActions) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.fillMaxWidth())
+                        if (inlinePlayer != null) FlowRow(Modifier.fillMaxWidth().testTag("details-inline-actions"),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            PhotoSaveButton(favorite, canSave, onSave, title.title)
+                            downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
+                                downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
+                            if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
+                        } else if (verticalActions) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (inlinePlayer == null) PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.fillMaxWidth())
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 PhotoSaveButton(favorite, canSave, onSave, title.title)
                                 downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
@@ -289,19 +327,28 @@ private fun DetailArtworkCard(
                             }
                         } else {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.weight(1f))
+                                if (inlinePlayer == null) PhotoPlayButton(primaryLabel, primaryDescription, primaryEnabled, busy, onPrimary, Modifier.weight(1f))
                                 PhotoSaveButton(favorite, canSave, onSave, title.title)
                                 downloadTarget?.let { target -> onDownload?.let { download -> DownloadControl(target,
                                     downloads[target.id], target.id in downloadPreparing, { download(target) }, onArtwork = true) } }
                             }
                             if (hasTrailer) PhotoTrailerButton(title.title, onTrailer)
                         }
-                        if (current.confirmedResumeMs > 0 && title.kind != MediaKind.SERIES && title.isPlayable) TextButton(onClick = onFromStart,
+                        if (inlinePlayer == null && current.resumePositionMs > 0 && title.kind != MediaKind.SERIES && title.isPlayable) TextButton(onClick = onFromStart,
                             enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
                             colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Play from start") }
                         startError?.let { Text(it, color = Color(0xFFFFDAD5), style = MaterialTheme.typography.bodyMedium) }
-                        favorite.error?.let { Text(it, color = Color(0xFFFFDAD5), style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.testTag("details-save-error")) }
+                        if (inlinePlayer == null || favorite.pending || favorite.confirmed || favorite.error != null)
+                            Text(when { favorite.pending -> if (favorite.desired) "Saving…" else "Removing…"; favorite.confirmed -> "Saved to My List"; else -> "Save to My List" },
+                            color = Color.White.copy(alpha = .9f), style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.testTag("details-save-feedback"))
+                        favorite.error?.let {
+                            Text(it, color = Color(0xFFFFDAD5), style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.testTag("details-save-error"))
+                            TextButton(onClick = onSave, enabled = canSave && !favorite.pending,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("details-save-retry"),
+                                colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Retry Save") }
+                        }
                     }
                 }
             }) { layers, constraints ->
@@ -374,7 +421,8 @@ private fun EpisodeRow(
         offline -> "Reconnect to play"
         !episode.isPlayable -> "Unavailable"
         !enabled -> "Please wait"
-        episode.confirmedResumeMs > 0 -> "Resume"
+        episode.resumePositionMs > 0 -> "Resume"
+        episode.isWatched -> "Play again"
         else -> "Play"
     }
     GlassSurface(Modifier.fillMaxWidth().testTag("episode-row-${episode.id}")
@@ -388,7 +436,10 @@ private fun EpisodeRow(
                 Text(listOfNotNull(episode.episodeNumber?.let { "$it." }, episode.title).joinToString(" "), style = MaterialTheme.typography.labelLarge)
                 if (episode.runtimeMs > 0) Text(durationLabel(episode.runtimeMs), style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
                 if (!enabled || !episode.isPlayable) Text(action, style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
-                else if (episode.confirmedResumeMs > 0) Text("Resume at ${positionLabel(episode.confirmedResumeMs)}", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.Forest)
+                else if (episode.resumePositionMs > 0) Text("Resume at ${positionLabel(episode.resumePositionMs)}", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.Forest)
+                if (episode.localProgress != null) Text("Saved on this device", style = MaterialTheme.typography.labelSmall)
+                if (episode.isWatched) Text("Watched", Modifier.testTag("episode-watched-${episode.id}"),
+                    style = MaterialTheme.typography.labelMedium, color = MojaLossColors.Forest)
             }
             Spacer(Modifier.width(8.dp))
             // The row itself remains the play action. Its independent download button consumes
@@ -402,10 +453,14 @@ private fun EpisodeRow(
 }
 
 @Composable
-private fun CastCards(cast: List<CastMember>) {
+private fun CastCards(cast: List<CastMember>, onCast: ((CastMember) -> Unit)?) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("details-cast-cards")) {
-        listItems(cast.distinctBy { it.name to it.role }, key = { "${it.name}:${it.role}" }) { person ->
-            GlassSurface(Modifier.width(116.dp).semantics(mergeDescendants = true) {}, 15.dp) {
+        listItems(cast.distinctBy { it.id?.takeIf(String::isNotBlank)?.let { id -> "id:$id" } ?: "name:${it.name}:${it.role}" },
+            key = { it.id?.takeIf(String::isNotBlank)?.let { id -> "id:$id" } ?: "name:${it.name}:${it.role}" }) { person ->
+            val hasWorks = !person.id.isNullOrBlank() && onCast != null
+            GlassSurface(Modifier.width(116.dp).testTag("cast-${person.id ?: person.name}")
+                .then(if (hasWorks) Modifier.clickable(onClickLabel = "View movies and series with ${person.name}") { onCast?.invoke(person) } else Modifier)
+                .semantics(mergeDescendants = true) { if (!hasWorks) stateDescription = "Cast information" }, 15.dp) {
                 Column {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)).background(MojaLossColors.NavigationGlass), contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PersonOutline, null, tint = MojaLossColors.Forest, modifier = Modifier.size(36.dp))
@@ -414,6 +469,7 @@ private fun CastCards(cast: List<CastMember>) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(person.name, style = MaterialTheme.typography.labelLarge)
                         if (person.role.isNotBlank()) Text(person.role, style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
+                        if (hasWorks) Text("View titles", style = MaterialTheme.typography.labelSmall, color = MojaLossColors.Forest)
                     }
                 }
             }

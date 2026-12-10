@@ -40,19 +40,22 @@ import com.mojaloss.core.ui.MojaLossTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import java.io.File
 
 /** Android UI_MODE_NIGHT configuration fixture; exercises the default system-theme API, never a theme boolean override. */
 class ThemeFollowSystemTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
     @Test fun systemNightFlagChangesSemanticAndMaterialColorsWithoutResettingFeaturedSelection() {
         val configuration = mutableStateOf(configuration(night = false))
         var background = Color.Unspecified
         var foreground = Color.Unspecified
         var accent = Color.Unspecified
-        val played = mutableListOf<String>()
+        val opened = mutableListOf<String>()
         compose.setContent {
             CompositionLocalProvider(LocalConfiguration provides configuration.value) {
                 MojaLossTheme {
@@ -63,7 +66,7 @@ class ThemeFollowSystemTest {
                     MojaLossBackdrop(Modifier.fillMaxSize()) {
                         HomeScreen(CatalogSnapshot(ContentStatus.READY, listOf(
                             MediaTitle("local-alpha", "Alpha", isPlayable = true),
-                            MediaTitle("local-beta", "Beta", isPlayable = true))), {}, { played += it.id })
+                            MediaTitle("local-beta", "Beta", isPlayable = true))), { opened += it.id }, {})
                     }
                 }
             }
@@ -76,19 +79,19 @@ class ThemeFollowSystemTest {
         val next = compose.onNodeWithTag("featured-pager").fetchSemanticsNode()
             .config[SemanticsActions.CustomActions].first { it.label == "Next featured card" }
         assertTrue(next.action())
-        compose.onNodeWithContentDescription("Play Beta").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Details for Beta").assertIsDisplayed()
         capture("home-light-beta-local-fixture")
         compose.runOnIdle { configuration.value = configuration(night = true) }
-        compose.onNodeWithContentDescription("Play Beta").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Details for Beta").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(MojaLossPalettes.Dark.Porcelain, background)
             assertEquals(MojaLossPalettes.Dark.Ink, foreground)
             assertEquals(MojaLossPalettes.Dark.Forest, accent)
-            assertEquals(listOf("local-beta"), played)
+            assertEquals(listOf("local-beta"), opened)
         }
         capture("home-dark-beta-local-fixture")
         compose.runOnIdle { configuration.value = configuration(night = false) }
-        compose.onNodeWithContentDescription("Play Beta").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Details for Beta").assertIsDisplayed()
     }
 
     @Test fun systemNightFlagPreservesTypedSearchAndItsCurrentScreen() {

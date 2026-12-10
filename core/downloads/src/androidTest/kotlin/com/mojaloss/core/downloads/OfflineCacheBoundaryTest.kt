@@ -18,6 +18,8 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
 @RunWith(AndroidJUnit4::class)
 class OfflineCacheBoundaryTest {
@@ -44,7 +46,7 @@ class OfflineCacheBoundaryTest {
             val (items, restored) = DownloadStore(dir).read()
             assertTrue(items.single().userPaused)
             assertEquals(12_000L, items.single().positionMs)
-            assertEquals(settings, restored)
+            assertEquals(settings.copy(storageLimitBytes = DownloadStorageBudget.MIN_BYTES), restored)
             assertTrue(items.single().title.artworkHeaders.isEmpty())
             assertEquals(setOf("blocked-fixture-owner"), DownloadStore(dir).readBlockedOwners())
         } finally { dir.deleteRecursively() }
@@ -85,5 +87,31 @@ class OfflineCacheBoundaryTest {
             cache.removeResource(row.id)
             assertFalse(isFullyCached(row, completed, cache))
         } finally { cache.release(); database.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun storageMigrationKeepsOnlyValidatedRowsAndPreservesOtherDownloads() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dir = File(context.noBackupFilesDir, "download-migration-${UUID.randomUUID()}").apply { mkdirs() }
+        val file = File(dir, "library.json")
+        try {
+            val valid = row()
+            val invalidIdentity = valid.copy(id = "untrusted-cache-key").json()
+            val tokenUrl = valid.copy(url = valid.url + "&api_key=NEVER-RETAIN").json()
+            val negativeSize = valid.copy(expectedBytes = -1).json()
+            val rows = JSONArray().put(JSONObject().put("malformed", true)).put(invalidIdentity)
+                .put(tokenUrl).put(negativeSize).put(valid.json())
+            val root = JSONObject().put("downloads", rows).put("storageLimit", 1024L * 1024 * 1024)
+                .put("wifiOnly", false).put("blockedOwners", JSONArray())
+            file.writeText(root.toString())
+            val restored = DownloadStore(dir).read()
+            assertEquals(listOf(valid.id), restored.first.map { it.id })
+            assertEquals(DownloadStorageBudget.MIN_BYTES, restored.second.storageLimitBytes)
+            assertFalse(restored.second.wifiOnly)
+            file.writeText(root.put("storageLimit", Long.MAX_VALUE).toString())
+            assertEquals(DownloadStorageBudget.MAX_BYTES, DownloadStore(dir).read().second.storageLimitBytes)
+            DownloadStore(dir).write(restored.first, DownloadSettings(storageLimitBytes = 50L * DownloadStorageBudget.GIB))
+            assertEquals(50L * DownloadStorageBudget.GIB, DownloadStore(dir).read().second.storageLimitBytes)
+            assertEquals(valid.id, DownloadStore(dir).read().first.single().id)
+        } finally { dir.deleteRecursively() }
     }
 }

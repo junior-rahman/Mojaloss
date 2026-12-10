@@ -7,6 +7,7 @@ android {
     compileSdk = 36
     defaultConfig { minSdk = 26 }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 kotlin { jvmToolchain(17) }
 dependencies {
@@ -18,5 +19,6 @@ dependencies {
     implementation(libs.media3.dash)
     implementation(libs.media3.okhttp)
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.17")
 }
 

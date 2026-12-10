@@ -5,6 +5,7 @@ import com.mojaloss.core.model.PlatformCollection
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import java.util.Locale
+import java.util.UUID
 
 /** Unknown words, including non-Latin words, never disappear into an approved category. */
 internal fun normalizedCollectionName(value: String): String = value.lowercase(Locale.ROOT)
@@ -19,6 +20,7 @@ internal fun validCollectionTargets(items: List<BaseItemDto>, includeFolders: Bo
         (if (includeFolders) setOf(BaseItemKind.FOLDER) else emptySet()) +
         (if (includeLibraryViews) setOf(BaseItemKind.USER_VIEW) else emptySet())
     return items.groupBy { it.id }.values.mapNotNull { versions ->
+        if (versions.first().id == UUID(0, 0)) return@mapNotNull null
         if (versions.any { it.type !in types || it.name.isNullOrBlank() }) return@mapNotNull null
         if (versions.map { normalizedCollectionName(it.name.orEmpty()) }.distinct().size != 1 ||
             versions.map { it.type }.distinct().size != 1) return@mapNotNull null

@@ -32,8 +32,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -86,6 +89,8 @@ val LocalCatalogRefresh = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalCatalogLoadMore = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalErrorReportCopy = staticCompositionLocalOf<(() -> Unit)?> { null }
 
+private const val FEATURED_TITLE_LIMIT = 20
+
 /** All service state and navigation come from the single app coordinator. */
 @Composable
 fun HomeScreen(
@@ -106,19 +111,27 @@ fun HomeScreen(
     recentUploadsState: HomeResumeState? = null,
     onRecentUploadsSeeAll: (() -> Unit)? = null,
     onRequestRecentUploads: (() -> Unit)? = null,
+    platformPreviewState: PlatformPreviewState? = null,
+    onPlatformPreviewRequested: ((PlatformCollection, Boolean) -> Unit)? = null,
 ) {
     val titles = snapshot.titles.distinctBy { it.id }
     val motion = LocalMotionPolicy.current
     val resumeTitles = resumeState.titles.distinctBy { it.id }
     var selectedFeaturedId by rememberSaveable(featuredScopeKey) { mutableStateOf<String?>(null) }
     val retainedFeatured = titles.firstOrNull { it.id == selectedFeaturedId }
-    val featuredTitles = titles.take(8).toMutableList().also { featured ->
+    val featuredTitles = titles.take(FEATURED_TITLE_LIMIT).toMutableList().also { featured ->
         if (retainedFeatured != null && featured.none { it.id == retainedFeatured.id }) {
-            if (featured.size == 8) featured.removeAt(featured.lastIndex)
+            if (featured.size == FEATURED_TITLE_LIMIT) featured.removeAt(featured.lastIndex)
             featured += retainedFeatured
         }
     }
     val listState = rememberLazyListState()
+    val heroBackdrop = remember(featuredScopeKey) { mutableStateOf<Color?>(null) }
+    val heroFallback = MojaLossColors.Sage
+    val heroTintAlpha = if (MojaLossColors.Porcelain.luminance() < .5f) .28f else .18f
+    val heroVisible by remember(listState) { derivedStateOf {
+        listState.layoutInfo.visibleItemsInfo.any { it.key == "featured" }
+    } }
     val platformVisible by remember(listState) { derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "platforms" } } }
     val recentUploadsVisible by remember(listState) { derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "recent-uploads-bottom" } } }
     val visibleShelves by remember(listState) { derivedStateOf {
@@ -139,7 +152,17 @@ fun HomeScreen(
     }
     val shelfSourceIds = shelfStates.values.flatMap { it.sources }.map { it.id }.toSet()
     CatalogRefreshContainer(snapshot) {
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().motionArrival("home", motion).testTag("home-catalog"),
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().drawBehind {
+            // Read changing color and scroll geometry in the draw phase: a swipe does
+            // not recompose every shelf. The atmosphere leaves with the hero.
+            val hero = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "featured" }
+            if (hero != null) {
+                val bottom = (hero.offset + hero.size).toFloat().coerceAtLeast(1f)
+                val tint = (heroBackdrop.value ?: heroFallback).copy(alpha = heroTintAlpha)
+                drawRect(Brush.verticalGradient(listOf(tint, tint.copy(alpha = heroTintAlpha * .6f), Color.Transparent),
+                    startY = minOf(0f, hero.offset.toFloat()), endY = bottom))
+            }
+        }.motionArrival("home", motion).testTag("home-catalog"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = "brand") { CompactCatalogHeader("MojaLoss", trailing = {
                 onMyList?.let { action -> IconButton(onClick = action, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.BookmarkBorder, "My List", Modifier.size(22.dp), tint = MojaLossColors.Forest) } }
@@ -147,14 +170,17 @@ fun HomeScreen(
             }) }
             if (needsCatalogNotice(snapshot)) item(key = "catalog-state") { CatalogNotice(snapshot) }
             if (titles.isNotEmpty()) item(key = "featured") {
-                key(featuredScopeKey) { FeaturedCarousel(featuredTitles, snapshot.canUseLibrary, onTitle, onPlay, preparingTitleId, onSeeAll,
-                    selectedId = selectedFeaturedId, onSelectedIdChange = { selectedFeaturedId = it }, active = feedActive) }
-            } else if (snapshot.status == ContentStatus.LOADING) item(key = "recent-skeletons") { RecentStackSkeleton() }
+                key(featuredScopeKey) { FeaturedCarousel(featuredTitles, onTitle, onSeeAll,
+                    selectedId = selectedFeaturedId, onSelectedIdChange = { selectedFeaturedId = it }, active = feedActive && heroVisible,
+                    onBackdropColorChange = { heroBackdrop.value = it }) }
+            } else if (snapshot.status == ContentStatus.LOADING) item(key = "recent-skeletons") { RecentCarouselSkeleton() }
             else if (confirmedCatalog(snapshot)) item {
                 EmptyLibraryPanel()
                 onSeeAll?.let { action -> TextButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) { Text("Explore library") } }
             }
-            if (resumeTitles.isNotEmpty() || resumeState.status != ContentStatus.READY) item(key = "continue") {
+            item(key = "platforms") { PlatformSection(platformState, onRequestPlatforms, onPlatformSelected, snapshot.isConnectionVerified,
+                platformPreviewState, onPlatformPreviewRequested, onTitle, feedActive, featuredScopeKey) }
+            item(key = "continue") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeading("Continue watching")
                     if (resumeState.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -165,9 +191,11 @@ fun HomeScreen(
                     if (resumeTitles.isEmpty() && resumeState.status == ContentStatus.LOADING) Row(Modifier.testTag("resume-skeletons").clearAndSetSemantics { contentDescription = "Loading your progress" }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         repeat(2) { ResumeSkeleton() }
                     }
+                    if (resumeTitles.isEmpty() && resumeState.status == ContentStatus.READY) Text("Your in-progress titles will appear here.",
+                        style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk,
+                        modifier = Modifier.testTag("continue-empty"))
                 }
             }
-            item(key = "platforms") { PlatformSection(platformState, onRequestPlatforms, onPlatformSelected, snapshot.isConnectionVerified) }
             HomeShelfKind.entries.forEach { kind ->
                 if (kind in shelfStates || onRequestShelf != null && !snapshot.isDemo) item(key = "shelf:${kind.name}") {
                     HomeCatalogShelf(kind, shelfStates[kind] ?: HomeShelfState(), snapshot.isConnectionVerified, feedActive, onTitle,
@@ -192,13 +220,14 @@ private fun HomeCatalogShelf(
 ) {
     val rowState = rememberSaveable(kind.name, state.selectedSource?.id, saver = LazyListState.Saver) { LazyListState() }
     val motion = LocalMotionPolicy.current
-    val posterWidth = posterMinimumWidth(140.dp)
+    val cinematic = kind == HomeShelfKind.TRENDING
+    val posterWidth = posterMinimumWidth(if (cinematic) 264.dp else 140.dp)
     val titles = state.titles.distinctBy { it.id }
     if (active) ObserveSectionDemand(rowState, "${kind.name}:${state.selectedSource?.id}", verified && state.status == ContentStatus.READY && state.hasMore && !state.isLoadingMore && !state.isRefreshing, onLoadMore)
     // The repository resolves a real server group automatically. Home presents its
     // titles directly rather than turning each language row into a setup question.
     val emptyReady = state.status == ContentStatus.READY && titles.isEmpty() && !state.hasMore
-    if (emptyReady || !verified && titles.isEmpty() && state.sources.isEmpty()) { Box(Modifier.fillMaxWidth().height(1.dp).testTag("shelf-anchor-${kind.name}")); return }
+    if (!cinematic && (emptyReady || !verified && titles.isEmpty() && state.sources.isEmpty())) { Box(Modifier.fillMaxWidth().height(1.dp).testTag("shelf-anchor-${kind.name}")); return }
     Column(Modifier.testTag("shelf-${kind.name}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(kind.displayName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
@@ -211,15 +240,20 @@ private fun HomeCatalogShelf(
         if (state.status == ContentStatus.LOADING && titles.isEmpty()) {
             // Reserve normal poster space so one loading row cannot expose every later row.
             Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading ${kind.displayName}" }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(2) { SkeletonCard(Modifier.width(posterWidth)) }
+                repeat(2) { SkeletonCard(Modifier.width(posterWidth), ratio = if (cinematic) 3f / 2f else 3f / 4f) }
             }
         } else if (titles.isNotEmpty()) LazyRow(state = rowState, modifier = Modifier.testTag("shelf-row-${kind.name}").semantics {
             if (active && verified && state.hasMore && !state.isLoadingMore && !state.isRefreshing && onLoadMore != null) customActions = listOf(CustomAccessibilityAction("Load next titles") { onLoadMore(); true })
             if (state.isLoadingMore) stateDescription = "Loading more ${kind.displayName}"
         }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            listItems(titles, key = { it.id }) { title -> PosterCard(title, { onTitle(title) }, Modifier.width(posterWidth).animateItem(fadeInSpec = if (motion.animationsEnabled) tween(180) else null, placementSpec = null, fadeOutSpec = null)) }
-            if (state.isLoadingMore) items(2, key = { "append-skeleton-$it" }) { SkeletonCard(Modifier.width(posterWidth).testTag("shelf-skeleton-${kind.name}-$it")) }
+            listItems(titles, key = { it.id }) { title ->
+                val cardModifier = Modifier.width(posterWidth).animateItem(fadeInSpec = if (motion.animationsEnabled) tween(180) else null, placementSpec = null, fadeOutSpec = null)
+                if (cinematic) TrendingCard(title, { onTitle(title) }, cardModifier) else PosterCard(title, { onTitle(title) }, cardModifier)
+            }
+            if (state.isLoadingMore) items(2, key = { "append-skeleton-$it" }) { SkeletonCard(Modifier.width(posterWidth).testTag("shelf-skeleton-${kind.name}-$it"), ratio = if (cinematic) 3f / 2f else 3f / 4f) }
         }
+        if (cinematic && emptyReady) Text("No Trending titles are available from this server right now.",
+            style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk, modifier = Modifier.testTag("trending-empty"))
     }
 }
 
@@ -266,7 +300,9 @@ private fun CollectionSection(state: PlatformCollectionsState, shelfSourceIds: S
 }
 
 @Composable
-private fun PlatformSection(state: PlatformCollectionsState, onRetry: (() -> Unit)?, onSelected: ((PlatformCollection) -> Unit)?, verified: Boolean) {
+private fun PlatformSection(state: PlatformCollectionsState, onRetry: (() -> Unit)?, onSelected: ((PlatformCollection) -> Unit)?, verified: Boolean,
+    previewState: PlatformPreviewState? = null, onPreviewRequested: ((PlatformCollection, Boolean) -> Unit)? = null,
+    onTitle: (MediaTitle) -> Unit = {}, active: Boolean = true, scopeKey: Any? = null) {
     val platforms = remember(state.collections) { recognizedPlatforms(state.collections) }
     // A real viewport anchor starts bounded metadata discovery without branded placeholders.
     // Empty/unrecognized sources do not consume a visible shelf or imply platform availability.
@@ -278,6 +314,10 @@ private fun PlatformSection(state: PlatformCollectionsState, onRetry: (() -> Uni
         }
         return
     }
+    if (previewState != null && onPreviewRequested != null) {
+        PlatformPreviewSection(platforms, previewState, onPreviewRequested, onSelected, onTitle, verified, active, scopeKey)
+        return
+    }
     Column(Modifier.testTag("home-platform-anchor"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeading("Streaming platforms")
         LazyRow(modifier = Modifier.testTag("home-platforms"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -285,6 +325,58 @@ private fun PlatformSection(state: PlatformCollectionsState, onRetry: (() -> Uni
         }
         if (state.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE) && onRetry != null) TextButton(onClick = onRetry,
             modifier = Modifier.heightIn(min = 48.dp)) { Text(if (verified) "Retry platforms" else "Reconnect") }
+    }
+}
+
+@Composable
+private fun PlatformPreviewSection(
+    platforms: List<PlatformGroup>, state: PlatformPreviewState,
+    onRequest: (PlatformCollection, Boolean) -> Unit, onSeeAll: ((PlatformCollection) -> Unit)?,
+    onTitle: (MediaTitle) -> Unit, verified: Boolean, active: Boolean, scopeKey: Any?,
+) {
+    var selectedBrand by rememberSaveable(scopeKey) { mutableStateOf<String?>(null) }
+    var selectedSourceId by rememberSaveable(scopeKey) { mutableStateOf<String?>(null) }
+    val platform = platforms.firstOrNull { it.brand.name == selectedBrand } ?: platforms.first()
+    val source = platform.targets.firstOrNull { it.id == selectedSourceId } ?: platform.preferredTarget() ?: return
+    val currentRequest by rememberUpdatedState(onRequest)
+    LaunchedEffect(source.id, verified, active, scopeKey) { if (active && verified) currentRequest(source, false) }
+    val matchesSource = state.sourceId == source.id
+    val titles = if (matchesSource) state.titles.distinctBy { it.id } else emptyList()
+    val status = if (matchesSource) state.status else ContentStatus.LOADING
+    Column(Modifier.testTag("home-platform-anchor"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeading("Streaming platforms")
+        LazyRow(Modifier.testTag("home-platforms"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listItems(platforms, key = { it.brand.name }) { option -> FilterChip(selected = option.brand == platform.brand,
+                onClick = { selectedBrand = option.brand.name; selectedSourceId = null }, label = { Text(option.brand.displayName) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("platform-${option.brand.name}")) }
+        }
+        if (platform.targets.size > 1) LazyRow(Modifier.testTag("platform-sources"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listItems(platform.targets, key = { it.id }) { target -> FilterChip(selected = target.id == source.id,
+                onClick = { selectedSourceId = target.id }, label = { Text(target.name) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("platform-source-${target.id}")) }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(source.name, style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk,
+                modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            onSeeAll?.let { seeAll -> TextButton(onClick = { seeAll(source) }, enabled = verified,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("platform-see-all")) { Text("See all ${platform.brand.displayName}") } }
+        }
+        when {
+            !verified -> Text("Reconnect to browse platform titles.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
+            status == ContentStatus.LOADING && titles.isEmpty() -> Row(Modifier.testTag("platform-preview-skeletons")
+                .clearAndSetSemantics { contentDescription = "Loading ${source.name} titles" }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(2) { SkeletonCard(Modifier.width(posterMinimumWidth(140.dp))) }
+            }
+            titles.isNotEmpty() -> LazyRow(Modifier.testTag("platform-preview-titles"), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                listItems(titles, key = { it.id }) { title -> PosterCard(title, { onTitle(title) }, Modifier.width(posterMinimumWidth(140.dp)).testTag("platform-title-${title.id}")) }
+            }
+            status == ContentStatus.READY -> Text("No titles in this collection yet.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
+        }
+        if (verified && status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(state.message ?: if (titles.isEmpty()) "Couldn’t load titles" else "Couldn’t update titles",
+                Modifier.weight(1f).testTag("platform-preview-error"), style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
+            TextButton(onClick = { onRequest(source, true) }, modifier = Modifier.heightIn(min = 48.dp).testTag("platform-preview-retry")) { Text("Retry") }
+        }
     }
 }
 
@@ -329,12 +421,12 @@ private fun ResumeCard(title: MediaTitle, canUseLibrary: Boolean, preparing: Boo
                     else Icon(Icons.Outlined.PlayArrow, null, Modifier.size(27.dp), tint = Color.White)
                 }
             }
-            if (title.runtimeMs > 0) LinearProgressIndicator(progress = { (title.confirmedResumeMs.toFloat() / title.runtimeMs).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(3.dp), color = MojaLossColors.Forest, trackColor = MojaLossColors.Sage)
+            if (title.runtimeMs > 0) LinearProgressIndicator(progress = { (title.resumePositionMs.toFloat() / title.runtimeMs).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(3.dp), color = MojaLossColors.Forest, trackColor = MojaLossColors.Sage)
             Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     title.year?.takeIf { it in 1888..2100 }?.let { Text(it.toString(), style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk) }
-                    Text("Resume at ${positionLabel(title.confirmedResumeMs)}", style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk)
+                    Text("Resume at ${positionLabel(title.resumePositionMs)}" + if (title.localProgress != null) " · on this device" else "", style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk)
                 }
                 IconButton(onClick = onTitle, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Outlined.Info, "Details for ${title.title}", tint = MojaLossColors.Forest)
@@ -351,6 +443,7 @@ fun BrowseScreen(
     genreOptions: List<String> = emptyList(), genreStatus: ContentStatus = ContentStatus.READY,
     genreError: String? = null, onRequestGenres: ((MediaKind?, String) -> Unit)? = null,
     heading: String = "Browse", onClose: (() -> Unit)? = null,
+    subtitle: String? = null,
 ) {
     val titles = if (snapshot.isDemo) filteredTitles(snapshot.titles, filter) else snapshot.titles
     val motion = LocalMotionPolicy.current
@@ -358,14 +451,15 @@ fun BrowseScreen(
     val genres = if (snapshot.isDemo) snapshot.titles.flatMap { it.genre.split(" / ") }.distinct().sorted() else genreOptions
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var draftKind by rememberSaveable { mutableStateOf<String?>(null) }
-    var draftGenre by rememberSaveable { mutableStateOf("") }
+    var draftGenres by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var genreSearch by rememberSaveable { mutableStateOf("") }
     var draftYear by rememberSaveable { mutableStateOf("") }
     var draftSort by rememberSaveable { mutableStateOf("Release newest") }
-    val activeCount = listOf(filter.kind != null, filter.genre != null, filter.year != null, filter.sort != "Release newest").count { it }
-    LaunchedEffect(showFilters, draftKind, draftGenre) {
+    val activeCount = listOf(filter.kind != null, filter.genres.isNotEmpty(), filter.year != null, filter.sort != "Release newest").count { it }
+    LaunchedEffect(showFilters, draftKind, genreSearch) {
         if (showFilters) {
-            if (draftGenre.isNotBlank()) delay(300)
-            onRequestGenres?.invoke(draftKind?.let(MediaKind::valueOf), draftGenre.trim())
+            if (genreSearch.isNotBlank()) delay(300)
+            onRequestGenres?.invoke(draftKind?.let(MediaKind::valueOf), genreSearch.trim())
         }
     }
     val gridState = rememberSaveable(catalogStateKey(snapshot.query), saver = LazyGridState.Saver) { LazyGridState() }
@@ -373,16 +467,16 @@ fun BrowseScreen(
     Column(Modifier.fillMaxSize()) {
         Surface(color = MojaLossColors.Porcelain.copy(alpha = .96f)) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                CompactCatalogHeader(heading, onClose = onClose, trailing = {
+                CompactCatalogHeader(heading, subtitle = subtitle, onClose = onClose, trailing = {
                     TextButton(onClick = {
-                        draftKind = filter.kind?.name; draftGenre = filter.genre.orEmpty(); draftYear = filter.year?.toString().orEmpty(); draftSort = filter.sort
+                        draftKind = filter.kind?.name; draftGenres = ArrayList(filter.canonicalGenres()); genreSearch = ""; draftYear = filter.year?.toString().orEmpty(); draftSort = filter.sort
                         showFilters = true
                     }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Outlined.Tune, null, Modifier.size(20.dp)); Spacer(Modifier.width(5.dp))
                         Text(if (activeCount == 0) "Filters" else "Filters · $activeCount")
                     }
                 })
-                if (activeCount > 0) Text(listOfNotNull(filter.kind?.let { if (it == MediaKind.MOVIE) "Movies" else "Series" }, filter.genre, filter.year?.toString(), filter.sort.takeIf { it != "Release newest" }?.let(::catalogSortLabel)).joinToString(" · "),
+                if (activeCount > 0) Text(listOfNotNull(filter.kind?.let { if (it == MediaKind.MOVIE) "Movies" else "Series" }, filter.canonicalGenres().takeIf { it.isNotEmpty() }?.joinToString(" / "), filter.year?.toString(), filter.sort.takeIf { it != "Release newest" }?.let(::catalogSortLabel)).joinToString(" · "),
                     style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp))
             }
         }
@@ -396,7 +490,8 @@ fun BrowseScreen(
             ) {
                 if (needsCatalogNotice(snapshot)) item(span = { GridItemSpan(maxLineSpan) }) { CatalogNotice(snapshot) }
                 if (titles.isEmpty() && confirmedCatalog(snapshot)) item(span = { GridItemSpan(maxLineSpan) }) {
-                    if (activeCount == 0) EmptyLibraryPanel()
+                    if (snapshot.query.personId != null && activeCount == 0) CompactEmpty("No titles available", "This server has no titles linked to this cast member.")
+                    else if (activeCount == 0) EmptyLibraryPanel()
                     else {
                         CompactEmpty("No titles match", "Try another filter.")
                         TextButton(onClick = { onFilter(BrowseFilter()) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear filters") }
@@ -416,25 +511,40 @@ fun BrowseScreen(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Filter titles", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { draftKind = null; draftGenre = ""; draftYear = ""; draftSort = "Release newest" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset") }
+                    TextButton(onClick = { draftKind = null; draftGenres = arrayListOf(); genreSearch = ""; draftYear = ""; draftSort = "Release newest" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset") }
                 }
             }
             item { CompactKinds(when (draftKind) { MediaKind.MOVIE.name -> "Movies"; MediaKind.SERIES.name -> "Series"; else -> "All" }) {
                 draftKind = when (it) { "Movies" -> MediaKind.MOVIE.name; "Series" -> MediaKind.SERIES.name; else -> null }
             } }
             item {
-                OutlinedTextField(draftGenre, { draftGenre = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Genre") },
-                    supportingText = { Text("Choose a genre below, or enter its name.") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                OutlinedTextField(genreSearch, { genreSearch = it.take(MAX_FILTER_GENRE_LENGTH) }, modifier = Modifier.fillMaxWidth(), label = { Text("Find genres") },
+                    supportingText = { Text("Select multiple genres. Titles can match any selected genre.") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                if (draftGenres.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("selected-genres")) {
+                    listItems(draftGenres.sorted(), key = { it }) { genre -> InputChip(selected = true, onClick = { draftGenres = ArrayList(draftGenres.filterNot { it == genre }) },
+                        label = { Text(genre) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove $genre", Modifier.size(16.dp)) }, modifier = Modifier.heightIn(min = 48.dp)) }
+                }
                 when (genreStatus) {
                     ContentStatus.LOADING -> Text("Loading genres…", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
                     ContentStatus.ERROR, ContentStatus.OFFLINE -> {
-                        Text(genreError ?: "Genres could not load. You can still enter a genre.", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
-                        onRequestGenres?.let { retry -> TextButton(onClick = { retry(draftKind?.let(MediaKind::valueOf), draftGenre.trim()) }) { Text("Retry genres") } }
+                        Text(genreError ?: "Genres could not load. Your selections are kept.", style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk)
+                        onRequestGenres?.let { retry -> TextButton(onClick = { retry(draftKind?.let(MediaKind::valueOf), genreSearch.trim()) }) { Text("Retry genres") } }
                     }
                     ContentStatus.READY -> Unit
                 }
                 if (genres.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listItems(genres) { genre -> TextButton(onClick = { draftGenre = genre }, modifier = Modifier.heightIn(min = 48.dp)) { Text(genre) } }
+                    listItems(genres.filter(::isSupportedFilterGenre).distinct(), key = { it }) { genre ->
+                        val selected = genre in draftGenres
+                        FilterChip(selected = selected, onClick = {
+                            draftGenres = ArrayList(if (selected) draftGenres.filterNot { it == genre } else draftGenres + genre)
+                        }, enabled = selected || supportedGenreSelection(draftGenres + genre), label = { Text(genre) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("genre-option-$genre"))
+                    }
+                }
+                val manualGenre = genreSearch.trim()
+                if (manualGenre.isNotEmpty() && manualGenre !in draftGenres && genres.none { it.equals(manualGenre, ignoreCase = true) }) {
+                    TextButton(onClick = { draftGenres = ArrayList(draftGenres + manualGenre); genreSearch = "" },
+                        enabled = supportedGenreSelection(draftGenres + manualGenre), modifier = Modifier.heightIn(min = 48.dp)) { Text("Add \"$manualGenre\"") }
                 }
             }
             item {
@@ -447,9 +557,10 @@ fun BrowseScreen(
                 draftSort = when (label) { "Recently uploaded" -> "Recently added"; "Title A–Z" -> "Title"; else -> "Release newest" }
             } }
             item { ForestButton("Apply filters", onClick = {
-                onFilter(BrowseFilter(kind = draftKind?.let(MediaKind::valueOf), genre = draftGenre.trim().takeIf { it.isNotBlank() }, year = draftYear.toIntOrNull(), sort = draftSort))
+                onFilter(BrowseFilter(kind = draftKind?.let(MediaKind::valueOf), genres = draftGenres.toSet(), year = draftYear.toIntOrNull(), sort = draftSort))
                 showFilters = false
-            }, modifier = Modifier.fillMaxWidth(), enabled = draftYear.isBlank() || draftYear.toIntOrNull()?.let { it in 1888..2100 } == true) }
+            }, modifier = Modifier.fillMaxWidth(), enabled = supportedGenreSelection(draftGenres) && (draftYear.isBlank() || draftYear.toIntOrNull()?.let { it in 1888..2100 } == true)) }
+            item { TextButton(onClick = { showFilters = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel") } }
         }
     }
 }
@@ -512,22 +623,30 @@ fun MyListScreen(snapshot: CatalogSnapshot, favorites: Map<String, FavoriteState
                 val favorite = favorites[title.id] ?: FavoriteState(confirmed = title.favorite || snapshot.query.destination == Destination.MY_LIST, desired = title.favorite)
                 GlassSurface(Modifier.fillMaxWidth().animateItem(fadeInSpec = if (motion.animationsEnabled) tween(180) else null, placementSpec = null, fadeOutSpec = null), 15.dp) {
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.weight(1f).clickable { onTitle(title) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TitleArtwork(title, Modifier.width(68.dp).height(88.dp).clip(RoundedCornerShape(10.dp)))
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(title.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(titleMetadata(title), style = MaterialTheme.typography.labelMedium, color = MojaLossColors.SecondaryInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if (favorite.pending) Text(if (favorite.desired) "Saving…" else "Removing…", color = MojaLossColors.Forest, style = MaterialTheme.typography.labelMedium)
+                        val minHeight = 184.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
+                        Box(Modifier.fillMaxWidth().height(minHeight).clip(RoundedCornerShape(14.dp))
+                            .clickable(onClickLabel = "Open ${title.title}") { onTitle(title) }) {
+                            TitleArtwork(title, Modifier.fillMaxSize().testTag("saved-artwork-${title.id}"), backdrop = true)
+                            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+                                Spacer(Modifier.fillMaxWidth().height(34.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f)))))
+                                Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .8f)).padding(12.dp)
+                                    .testTag("saved-caption-${title.id}"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(title.title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(titleMetadata(title), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = .94f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (favorite.pending) Text(if (favorite.desired) "Saving…" else "Removing…", color = Color.White, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
-                            IconButton(onClick = { onRemove(title) }, enabled = !favorite.pending && snapshot.canUseLibrary, modifier = Modifier.size(48.dp)) {
-                                if (favorite.pending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                else Icon(Icons.Outlined.BookmarkRemove, "Remove ${title.title} from My List", Modifier.size(21.dp))
+                            IconButton(onClick = { onRemove(title) }, enabled = !favorite.pending && snapshot.canUseLibrary,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = .72f))) {
+                                if (favorite.pending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                                else Icon(Icons.Outlined.BookmarkRemove, "Remove ${title.title} from My List", Modifier.size(21.dp), tint = Color.White)
                             }
                         }
-                        favorite.error?.let { ErrorCopy(it, Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
+                        favorite.error?.let {
+                            ErrorCopy(it, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                            TextButton(onClick = { onRemove(title) }, enabled = !favorite.pending && snapshot.canUseLibrary,
+                                modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp)) { Text("Retry removal") }
+                        }
                     }
                 }
             }
@@ -624,11 +743,13 @@ fun ConnectScreen(session: SessionState, onQuickConnect: (String) -> Unit, onPas
 }
 
 @Composable
-fun SettingsScreen(preferences: AppPreferences, accountName: String?, onPreferences: (AppPreferences) -> Unit, onSignOut: () -> Unit, onBack: () -> Unit, accountVerified: Boolean = true, onReconnect: (() -> Unit)? = null, onCheckUpdates: (() -> Unit)? = null, appVersion: String? = null, onCopyErrorReport: (() -> Unit)? = null) {
+fun SettingsScreen(preferences: AppPreferences, accountName: String?, onPreferences: (AppPreferences) -> Unit, onSignOut: () -> Unit, onBack: () -> Unit, accountVerified: Boolean = true, onReconnect: (() -> Unit)? = null, onCheckUpdates: (() -> Unit)? = null, appVersion: String? = null, onCopyErrorReport: (() -> Unit)? = null,
+    profileState: ServerProfileState? = null, onProfileRefresh: (() -> Unit)? = null) {
     var showSignOut by remember { mutableStateOf(false) }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { PageHeader("Settings", onBack) }
-        item {
+        if (accountVerified && profileState != null) item { ServerProfileSection(profileState, onProfileRefresh ?: {}) }
+        else item {
             GlassSurface(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.AccountCircle, null, Modifier.size(40.dp), tint = MojaLossColors.Forest)
@@ -745,7 +866,7 @@ private fun confirmedCatalog(snapshot: CatalogSnapshot) = snapshot.status == Con
 private fun needsCatalogNotice(snapshot: CatalogSnapshot) = snapshot.isDemo ||
     snapshot.status in setOf(ContentStatus.ERROR, ContentStatus.OFFLINE)
 
-private fun catalogStateKey(query: CatalogQuery) = listOf(query.destination.name, query.parentId.orEmpty(), query.filter.kind?.name.orEmpty(), query.filter.genre.orEmpty(), query.filter.year?.toString().orEmpty(), query.filter.sort, query.search).joinToString("\u0001")
+internal fun catalogStateKey(query: CatalogQuery) = listOf(query.destination.name, query.parentId.orEmpty(), query.personId.orEmpty(), query.filter.kind?.name.orEmpty(), query.filter.canonicalGenres().joinToString("\u0002"), query.filter.year?.toString().orEmpty(), query.filter.sort, query.search).joinToString("\u0001")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -805,9 +926,9 @@ private fun CatalogNotice(snapshot: CatalogSnapshot) {
 @Composable
 private fun CompactCatalogHeader(title: String, subtitle: String? = null, onClose: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MojaLossColors.Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MojaLossColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MojaLossColors.SecondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing?.invoke()
         if (onClose != null) CatalogCloseAction(onClose) else CompactAccountAction()
@@ -880,7 +1001,7 @@ private fun SkeletonCard(modifier: Modifier = Modifier, ratio: Float = 3f / 4f) 
 
 @Composable
 private fun SavedTitleSkeleton(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(104.dp).clip(RoundedCornerShape(15.dp)).background(MojaLossColors.NavigationGlass.copy(alpha = .7f)).semantics { hideFromAccessibility() })
+    Box(modifier.fillMaxWidth().height(184.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)).clip(RoundedCornerShape(15.dp)).background(MojaLossColors.NavigationGlass.copy(alpha = .7f)).semantics { hideFromAccessibility() })
 }
 
 @Composable
@@ -890,16 +1011,18 @@ private fun CatalogSkeletons(ratio: Float = 3f / 4f) {
 }
 
 @Composable
-private fun RecentStackSkeleton() {
-    val adaptive = LocalAdaptiveWindowInfo.current
+private fun RecentCarouselSkeleton() {
     val density = LocalDensity.current
-    val captionHeight = with(density) { MaterialTheme.typography.headlineSmall.lineHeight.toDp() + MaterialTheme.typography.labelMedium.lineHeight.toDp() + 92.dp }
+    val captionHeight = with(density) { MaterialTheme.typography.titleLarge.lineHeight.toDp() * 2 + MaterialTheme.typography.labelMedium.lineHeight.toDp() * 2 + 32.dp }
     Column(modifier = Modifier.testTag("recent-skeletons").clearAndSetSemantics { contentDescription = "Loading new releases" }) {
-        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { SectionHeading("New releases") }
-        Spacer(Modifier.height(7.dp))
-        Box(Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 24.dp)) {
-            BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MojaLossColors.NavigationGlass.copy(alpha = .7f))) {
-                Spacer(Modifier.fillMaxWidth().height(maxOf(minOf(maxWidth * .92f, adaptive.heroArtworkMaxHeightDp.dp), captionHeight + 104.dp)))
+        BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
+            val width = featuredCardWidth(maxWidth.value).dp
+            val height = featuredCardHeight(width.value, captionHeight.value).dp
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(2) {
+                    Spacer(Modifier.width(width).height(height).clip(RoundedCornerShape(20.dp))
+                        .background(MojaLossColors.NavigationGlass.copy(alpha = .7f)))
+                }
             }
         }
     }
@@ -986,12 +1109,12 @@ private fun PosterCard(title: MediaTitle, onClick: () -> Unit, modifier: Modifie
         TitleArtwork(title, Modifier.fillMaxSize().testTag("poster-artwork-${title.id}"))
         // Artwork remains the whole card. The measured caption has guaranteed contrast;
         // a fading scrim continues beneath it without a separate under-image tile.
-        Column(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+            Spacer(Modifier.fillMaxWidth().height(42.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .76f)))))
             Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .76f)).padding(10.dp).testTag("poster-caption-${title.id}")) {
                 Text(title.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = .95f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.fillMaxWidth().height(42.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .76f), Color.Transparent))))
         }
     }
 }
@@ -1045,10 +1168,15 @@ internal fun artworkRequest(url: String, headers: Map<String, String>): ImageReq
     }
 }
 
-private fun filteredTitles(titles: List<MediaTitle>, filter: BrowseFilter): List<MediaTitle> {
-    val filtered = titles.filter { (filter.kind == null || it.kind == filter.kind) && (filter.genre == null || it.genre == filter.genre) && (filter.year == null || it.year == filter.year) }
+internal fun filteredTitles(titles: List<MediaTitle>, filter: BrowseFilter): List<MediaTitle> {
+    val filtered = titles.filter { title -> (filter.kind == null || title.kind == filter.kind) &&
+        (filter.genres.isEmpty() || title.genre.split(" / ").any { available -> filter.genres.any { it.trim().equals(available.trim(), ignoreCase = true) } }) &&
+        (filter.year == null || title.year == filter.year) }
     return when (filter.sort) { "Title" -> filtered.sortedBy { it.title.lowercase() }; "Recently added" -> filtered; else -> filtered.sortedByDescending { it.year ?: 0 } }
 }
+
+internal fun supportedGenreSelection(genres: Collection<String>): Boolean = genres.size <= MAX_FILTER_GENRES &&
+    genres.all(::isSupportedFilterGenre) && genres.sumOf { it.length } <= MAX_FILTER_GENRE_CHARACTERS
 
 private fun catalogSortLabel(sort: String) = when (sort) { "Title" -> "Title A–Z"; "Recently added" -> "Recently uploaded"; else -> "Newest releases" }
 

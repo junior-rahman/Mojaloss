@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
+import com.mojaloss.app.NativeFixtureDrawingRule
 import com.mojaloss.app.BuildConfig
 import com.mojaloss.core.model.PlaybackPhase
 import com.mojaloss.core.model.PlaybackSnapshot
@@ -47,12 +48,15 @@ import com.mojaloss.core.ui.MojaLossTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import java.io.File
 
 /** Native Compose input only. Local video Box; no player, stream, provider, or OS level writes. */
 class PlayerGestureRegressionTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
     @Test fun pictureSizeSheetKeepsOneRetainedVideoViewportAndControlsInsideIt() {
         val instances = mutableSetOf<Any>()

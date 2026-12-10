@@ -316,18 +316,21 @@ class JellyfinCatalogRecoveryTest {
     @Test fun browseSearchAndFavoritesAreRemoteQueriesBeyondTheHomePage() = runBlocking(Dispatchers.IO) {
         Fixture(catalogResponse = { request ->
             if (request.url.queryParameter("isFavorite") == "true") page(0, 1, listOf(99), favorite = true)
+            else if (request.url.queryParameterValues("includeItemTypes") == listOf("Series"))
+                response(200, """{"Items":[${item(99).replace("\"Type\":\"Movie\"", "\"Type\":\"Series\"")}],"TotalRecordCount":1,"StartIndex":0}""")
             else if (request.url.queryParameter("searchTerm") != null || request.url.queryParameter("genres") != null) page(0, 1, listOf(99))
             else page(0, 2, listOf(1, 2))
         }).use { fixture ->
             fixture.connect()
-            val browse = CatalogQuery(Destination.BROWSE, BrowseFilter(MediaKind.SERIES, "Science Fiction", 2020, "Newest"))
+            val browse = CatalogQuery(Destination.BROWSE,
+                BrowseFilter(kind = MediaKind.SERIES, genres = setOf("Science Fiction"), year = 2020, sort = "Release newest"))
             fixture.repository.showCatalog(browse)
             val request = fixture.catalogRequests.last()
             assertEquals(listOf("Series"), request.url.queryParameterValues("includeItemTypes"))
             assertEquals("Science Fiction", request.url.queryParameter("genres"))
             assertEquals("2020", request.url.queryParameter("years"))
-            assertEquals("ProductionYear", request.url.queryParameter("sortBy"))
-            assertEquals("Descending", request.url.queryParameter("sortOrder"))
+            assertEquals(listOf("PremiereDate", "ProductionYear", "SortName"), request.url.queryParameterValues("sortBy"))
+            assertEquals(listOf("Descending", "Descending", "Ascending"), request.url.queryParameterValues("sortOrder"))
             assertEquals(browse, fixture.repository.catalog.value.query)
             assertEquals(id(99), fixture.repository.catalog.value.titles.single().id)
             fixture.repository.showCatalog(CatalogQuery(Destination.SEARCH, search = "Title 99"))

@@ -15,12 +15,15 @@ import org.junit.Assert.assertTrue
 import androidx.media3.common.util.UnstableApi
 import androidx.test.espresso.Espresso
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 
 /** Native fixture checks: never authenticate, stream, or modify a real account. */
 @UnstableApi
 class PreviewJourneyTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    val compose = createAndroidComposeRule<MainActivity>()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
     @Test fun explicitPreviewSearchTitleBackAndSettingsPreserveOrigin() {
         compose.onNodeWithText("Connect to MojaLoss").assertExists()
@@ -51,7 +54,7 @@ class PreviewJourneyTest {
         compose.onNodeWithText("Search movies and series").assertTextContains("no such sample title")
     }
 
-    @Test fun terminalRightSwipeOpensAllReleasesClearsOldFiltersAndReturnsToTheSameRealTitle() {
+    @Test fun terminalLeftSwipeOpensAllReleasesClearsOldFiltersAndReturnsToTheSameRealTitle() {
         compose.onNodeWithText("Connect to MojaLoss").assertExists()
         compose.onNode(hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
             .performScrollToNode(hasText("Preview the design"))
@@ -60,13 +63,13 @@ class PreviewJourneyTest {
         while (true) {
             val next = compose.onNodeWithTag("featured-pager").performScrollTo().fetchSemanticsNode()
                 .config[SemanticsActions.CustomActions].firstOrNull { it.label == "Next featured card" } ?: break
-            assertTrue("The bounded preview deck must reach its last real title", advances++ < 8)
+            assertTrue("The bounded preview carousel must reach its last real title", advances++ < 8)
             compose.runOnIdle { assertTrue(next.action()) }
             compose.waitForIdle()
         }
         val lastPosition = compose.onNodeWithTag("featured-pager").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         compose.onNodeWithTag("featured-see-all").assertDoesNotExist()
-        compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
         compose.onNodeWithText("Explore").assertIsDisplayed()
         compose.onNodeWithText("Filters").performClick()
         val allKind = hasText("All") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
@@ -82,8 +85,8 @@ class PreviewJourneyTest {
         compose.onNodeWithText("Recently uploaded").performClick()
         compose.onNodeWithTag("browse-filter-options").performScrollToNode(seriesKind)
         assertVisibleFilterControl(seriesKind, "series-kind").performClick()
-        compose.onNodeWithTag("browse-filter-options").performScrollToNode(hasText("Genre"))
-        assertVisibleFilterControl(hasText("Genre"), "genre-input").performTextReplacement("Drama")
+        compose.onNodeWithTag("browse-filter-options").performScrollToNode(hasTestTag("genre-option-Drama"))
+        assertVisibleFilterControl(hasTestTag("genre-option-Drama"), "genre-option-Drama").performClick().assertIsSelected()
         compose.onNodeWithTag("browse-filter-options").performScrollToNode(hasText("Year"))
         assertVisibleFilterControl(hasText("Year"), "year-input").performTextReplacement("2000")
         Espresso.closeSoftKeyboard()
@@ -96,12 +99,13 @@ class PreviewJourneyTest {
         compose.onNodeWithContentDescription("Back to Home").performClick()
         compose.onNodeWithTag("featured-pager").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, lastPosition))
         capture("hero-terminal-swipe-returned-preview")
-        // A second physical right swipe resets every Explore facet, not just the heading.
-        compose.onNodeWithTag("featured-pager").performTouchInput { swipeRight() }
+        // A second physical left swipe resets every Explore facet, not just the heading.
+        compose.onNodeWithTag("featured-pager").performTouchInput { swipeLeft() }
         compose.onNodeWithText("Filters").performClick()
         compose.onNode(allKind).assertIsSelected()
-        compose.onNodeWithTag("browse-filter-options").performScrollToNode(hasText("Genre"))
-        assertEquals("", compose.onNodeWithText("Genre").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        compose.onNodeWithTag("browse-filter-options").performScrollToNode(hasTestTag("genre-option-Drama"))
+        assertVisibleFilterControl(hasTestTag("genre-option-Drama"), "reset-genre-option-Drama").assertIsNotSelected()
+        compose.onNodeWithTag("selected-genres").assertDoesNotExist()
         compose.onNodeWithTag("browse-filter-options").performScrollToNode(hasText("Year"))
         assertEquals("", compose.onNodeWithText("Year").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         compose.onNodeWithTag("browse-filter-options").performScrollToNode(newestSort)

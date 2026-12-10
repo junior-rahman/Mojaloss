@@ -28,6 +28,8 @@ interface MediaRepository {
     /** Fetch collection metadata only when its Home section is actually visible. */
     suspend fun platformCollections(force: Boolean = false): OperationResult<List<PlatformCollection>> =
         OperationResult.Success(emptyList())
+    suspend fun platformTitles(sourceId: String, force: Boolean = false): OperationResult<List<MediaTitle>> =
+        OperationResult.Success(emptyList())
     /** One visible, server-category-backed Home shelf; this never selects the main catalog. */
     suspend fun homeShelf(kind: HomeShelfKind, sourceId: String? = null, startIndex: Int = 0,
         force: Boolean = false): OperationResult<HomeShelfPage> =
@@ -37,6 +39,8 @@ interface MediaRepository {
         OperationResult.Success(null)
     /** Account-scoped memory peek of service-read-back progress; null means not confirmed here. */
     fun confirmedProgress(id: String): Long? = null
+    fun confirmedWatched(id: String): Boolean? = null
+    suspend fun localProgress(id: String): LocalPlaybackProgress? = null
     /** Fetch lightweight genre names only when the filter sheet is opened/searched. */
     suspend fun genres(kind: MediaKind? = null, search: String = ""): OperationResult<List<String>> =
         OperationResult.Success(emptyList())
@@ -51,6 +55,8 @@ interface MediaRepository {
             }
             is OperationResult.Failure -> result
         }
+    suspend fun episodeNeighbours(title: MediaTitle): OperationResult<EpisodeNeighbours> =
+        OperationResult.Success(EpisodeNeighbours(title.id))
     suspend fun details(id: String): OperationResult<MediaTitle>
     suspend fun episodes(seriesId: String, season: Int?): OperationResult<List<MediaTitle>>
     suspend fun setFavorite(id: String, desired: Boolean): OperationResult<Boolean>
@@ -65,6 +71,8 @@ interface MediaRepository {
     /** Small viewport-triggered bottom row, sorted by server upload date only here. */
     suspend fun homeRecentUploads(force: Boolean = false): OperationResult<List<MediaTitle>> =
         OperationResult.Success(emptyList())
+    suspend fun serverProfile(force: Boolean = false): OperationResult<ServerProfile> =
+        OperationResult.Failure("Profile information is unavailable here.")
     suspend fun updatePreferences(preferences: AppPreferences)
 }
 

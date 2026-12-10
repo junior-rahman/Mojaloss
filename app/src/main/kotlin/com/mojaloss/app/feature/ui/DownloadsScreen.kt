@@ -34,7 +34,6 @@ import com.mojaloss.core.model.*
 import com.mojaloss.core.ui.*
 import com.mojaloss.core.ui.motion.LocalMotionPolicy
 import com.mojaloss.core.ui.motion.motionPressFeedback
-import kotlin.math.min
 
 /** Downloads remain usable without a network; the engine owns transfer and account admission. */
 @Composable
@@ -171,31 +170,6 @@ private fun DownloadAction(icon: ImageVector, label: String, onClick: () -> Unit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadConfirmSheet(
-    source: DownloadSource, settings: DownloadSettings, usedBytes: Long, freeBytes: Long?,
-    onSettings: (DownloadSettings) -> Unit, onConfirm: () -> Unit, onDismiss: () -> Unit,
-) {
-    val expected = source.expectedBytes?.takeIf { it > 0 }
-    val quotaRemaining = (settings.storageLimitBytes - usedBytes).coerceAtLeast(0)
-    val available = freeBytes?.takeIf { it >= 0 }?.let { min(it, quotaRemaining) } ?: quotaRemaining
-    val insufficient = expected != null && expected > available
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MojaLossColors.Porcelain) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).testTag("download-confirm"), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Watch offline", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            Text(source.title.title, style = MaterialTheme.typography.titleMedium)
-            Text("Original file · ${expected?.let(::downloadSize) ?: "Size will be shown when available"}", color = MojaLossColors.SecondaryInk)
-            Text("Downloads stay on this device. Audio and subtitles included in the original file are kept.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
-            DownloadWifiRow(settings.wifiOnly) { onSettings(settings.copy(wifiOnly = it)) }
-            StorageSummary(usedBytes, settings.storageLimitBytes, freeBytes)
-            if (insufficient) Text("Not enough room within your download limit or device storage. Remove a download or raise the limit in Download settings.", color = MojaLossColors.Error)
-            ForestButton(if (settings.wifiOnly) "Download on Wi-Fi" else "Download", onConfirm, Modifier.fillMaxWidth(), enabled = !insufficient, icon = Icons.Outlined.Download)
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun DownloadSettingsSheet(settings: DownloadSettings, onSettings: (DownloadSettings) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MojaLossColors.Porcelain) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).testTag("download-settings"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -203,8 +177,8 @@ private fun DownloadSettingsSheet(settings: DownloadSettings, onSettings: (Downl
             DownloadWifiRow(settings.wifiOnly) { onSettings(settings.copy(wifiOnly = it)) }
             Text("Storage limit", style = MaterialTheme.typography.titleMedium)
             Text("Your limit for downloads on this device. Lowering it does not remove saved videos.", style = MaterialTheme.typography.bodyMedium, color = MojaLossColors.SecondaryInk)
-            listOf(1L, 2L, 5L, 10L).forEach { gib ->
-                val bytes = gib * 1024 * 1024 * 1024
+            listOf(10L, 20L, 30L, 40L, 50L).forEach { gib ->
+                val bytes = gib * DownloadStorageBudget.GIB
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = settings.storageLimitBytes == bytes, role = Role.RadioButton,
                     onClick = { onSettings(settings.copy(storageLimitBytes = bytes)) }).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = settings.storageLimitBytes == bytes, onClick = null)

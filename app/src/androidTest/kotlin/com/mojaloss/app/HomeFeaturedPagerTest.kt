@@ -1,5 +1,7 @@
 package com.mojaloss.app
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -11,7 +13,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.espresso.Espresso
+import androidx.test.platform.graphics.HardwareRendererCompat
 import com.mojaloss.app.feature.ui.HomeScreen
 import com.mojaloss.app.feature.ui.BrowseScreen
 import com.mojaloss.app.feature.ui.LocalCatalogLoadMore
@@ -54,7 +56,7 @@ import org.junit.Test
 class HomeFeaturedPagerTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun swipingBothWaysChangesTheTitleAndItsDetailsAndPlayActions() {
+    @Test fun swipingBothWaysChangesTheDetailsTargetWithoutStartingPlayback() {
         val opened = mutableListOf<String>()
         val played = mutableListOf<String>()
         compose.setContent {
@@ -65,41 +67,41 @@ class HomeFeaturedPagerTest {
                 }
             }
         }
-        swipeFeaturedLeft()
+        advanceFeatured()
         compose.onNodeWithTag("featured-card-beta").assertIsDisplayed()
         assertFeaturedPosition(2, 3)
         compose.onNodeWithContentDescription("Details for Beta").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Play Beta").performScrollTo().assertIsEnabled().performClick()
-        swipeFeaturedRight()
+        compose.onNodeWithTag("featured-play-beta").assertDoesNotExist()
+        previousFeatured()
         compose.onNodeWithTag("featured-card-alpha").assertIsDisplayed()
         compose.onNodeWithContentDescription("Details for Alpha").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Play Alpha").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("featured-play-alpha").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(listOf("beta", "alpha"), opened)
-            assertEquals(listOf("beta", "alpha"), played)
+            assertTrue(played.isEmpty())
         }
     }
 
     @Test fun selectedTitleSurvivesCatalogGrowthAndReorderingById() {
         val snapshot = mutableStateOf(CatalogSnapshot(ContentStatus.LOADING, TITLES.take(2)))
-        val played = mutableListOf<String>()
+        val opened = mutableListOf<String>()
         compose.setContent {
             MojaLossTheme {
                 MojaLossBackdrop(Modifier.fillMaxSize()) {
-                    HomeScreen(snapshot.value, onTitle = { }, onPlay = { played += it.id })
+                    HomeScreen(snapshot.value, onTitle = { opened += it.id }, onPlay = { })
                 }
             }
         }
-        swipeFeaturedLeft()
+        advanceFeatured()
         compose.onNodeWithTag("featured-card-beta").assertIsDisplayed()
         compose.runOnIdle { snapshot.value = CatalogSnapshot(ContentStatus.READY, TITLES) }
         assertFeaturedPosition(2, 3)
         // A refreshed page changes order, not the selected story. Stable pager keys
-        // must move its numeric index without silently changing the Play target.
+        // must move its numeric index without silently changing the details target.
         compose.runOnIdle { snapshot.value = snapshot.value.copy(titles = listOf(TITLES[2], TITLES[0], TITLES[1])) }
         assertFeaturedPosition(3, 3)
-        compose.onNodeWithContentDescription("Play Beta").performScrollTo().assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(listOf("beta"), played) }
+        compose.onNodeWithContentDescription("Details for Beta").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("beta"), opened) }
     }
 
     @Test fun accountChangesResetThePagerAndRemovedTitlesCannotStaySelected() {
@@ -112,12 +114,12 @@ class HomeFeaturedPagerTest {
                 }
             }
         }
-        swipeFeaturedLeft()
+        advanceFeatured()
         compose.onNode(hasText("All") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertDoesNotExist()
         compose.onNode(hasText("Movies") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertDoesNotExist()
         compose.runOnIdle { account.value = "fixture-account-b" }
         assertFeaturedPosition(1, 3)
-        swipeFeaturedLeft()
+        advanceFeatured()
         compose.runOnIdle { snapshot.value = snapshot.value.copy(titles = listOf(TITLES[0])) }
         compose.onNodeWithContentDescription("Details for Alpha").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Details for Beta").assertDoesNotExist()
@@ -162,13 +164,14 @@ class HomeFeaturedPagerTest {
         compose.onNodeWithText("Saved library · checking connection…").assertDoesNotExist()
         compose.onNodeWithText("Refresh").assertDoesNotExist()
         compose.onNodeWithText("Loading your library…").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Play Alpha").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Details for Alpha").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("featured-play-alpha").assertDoesNotExist()
         compose.runOnIdle {
             snapshot.value = snapshot.value.copy(isConnectionVerified = true, isRefreshing = true)
         }
         compose.onNodeWithText("Updating library…").assertDoesNotExist()
         compose.onNodeWithText("Loading your library…").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Play Alpha").performScrollTo().assertIsEnabled()
+        compose.onNodeWithContentDescription("Details for Alpha").performScrollTo().assertIsEnabled()
         compose.runOnIdle { snapshot.value = snapshot.value.copy(isRefreshing = false) }
         compose.onNodeWithText("3 titles available").assertDoesNotExist()
         compose.onNodeWithText("3 titles in your library").assertDoesNotExist()
@@ -275,8 +278,10 @@ class HomeFeaturedPagerTest {
     }
 
     @Test fun compactBrowseCommitsOneServerFilterOnlyWhenDraftIsApplied() {
+        filterTrace("method-start")
         val filters = mutableListOf<BrowseFilter>()
         var accountVisits = 0
+        filterTrace("fixture-set-content-before")
         compose.setContent {
             MojaLossTheme {
                 MojaLossBackdrop(Modifier.fillMaxSize()) {
@@ -286,23 +291,43 @@ class HomeFeaturedPagerTest {
                 }
             }
         }
-        compose.onNodeWithText("Genre").assertDoesNotExist()
+        filterTrace("fixture-set-content-after")
+        compose.onNodeWithText("Find genres").assertDoesNotExist()
         compose.onNodeWithText("Year").assertDoesNotExist()
         compose.onNodeWithText("Refresh").assertDoesNotExist()
         compose.onNodeWithText("3 titles in your library").assertDoesNotExist()
         compose.onNodeWithText("Account").assertDoesNotExist()
+        filterTrace("account-before")
         compose.onNodeWithContentDescription("Account").performClick()
+        filterTrace("account-after")
+        filterTrace("open-filters-before")
         compose.onNodeWithText("Filters").performClick()
-        compose.onNodeWithText("Genre").performScrollTo().assertIsDisplayed().performTextReplacement("Unloaded Genre")
+        filterTrace("open-filters-after")
+        filterTrace("genre-entry-before")
+        compose.onNodeWithText("Find genres").performScrollTo().assertIsDisplayed().performTextReplacement("Unloaded Genre")
+        Espresso.closeSoftKeyboard()
+        filterTrace("genre-entry-after")
+        filterTrace("genre-add-before")
+        compose.onNodeWithText("Add \"Unloaded Genre\"").performScrollTo().performClick()
+        filterTrace("genre-add-after")
+        filterTrace("year-entry-before")
         compose.onNodeWithText("Year").performScrollTo().assertIsDisplayed().performTextReplacement("1999")
         Espresso.closeSoftKeyboard()
+        filterTrace("year-entry-after")
         compose.runOnIdle { assertEquals(0, filters.size) }
+        filterTrace("apply-before")
         compose.onNodeWithText("Apply filters").performScrollTo().assertIsDisplayed().performClick()
+        filterTrace("apply-after")
         compose.runOnIdle {
-            assertEquals(listOf(BrowseFilter(genre = "Unloaded Genre", year = 1999)), filters)
+            assertEquals(listOf(BrowseFilter(genres = setOf("Unloaded Genre"), year = 1999)), filters)
             assertEquals(1, accountVisits)
         }
-        compose.onNodeWithText("Genre").assertDoesNotExist()
+        compose.onNodeWithText("Find genres").assertDoesNotExist()
+        filterTrace("method-end")
+    }
+
+    private fun filterTrace(step: String) {
+        Log.i("HomeFeaturedFilterTrace", "step=$step elapsed_ms=${SystemClock.elapsedRealtime()} drawing_enabled=${HardwareRendererCompat.isDrawingEnabled()}")
     }
 
     private fun assertFeaturedPosition(page: Int, total: Int) = compose.onNodeWithTag("featured-pager").performScrollTo()
@@ -318,11 +343,11 @@ class HomeFeaturedPagerTest {
         return invoked
     }
 
-    private fun swipeFeaturedLeft() = compose.onNodeWithTag("featured-pager")
-        .performScrollTo().performTouchInput { swipeLeft() }
-
-    private fun swipeFeaturedRight() = compose.onNodeWithTag("featured-pager")
+    private fun previousFeatured() = compose.onNodeWithTag("featured-pager")
         .performScrollTo().performTouchInput { swipeRight() }
+
+    private fun advanceFeatured() = compose.onNodeWithTag("featured-pager")
+        .performScrollTo().performTouchInput { swipeLeft() }
 
     private companion object {
         val TITLES = listOf(

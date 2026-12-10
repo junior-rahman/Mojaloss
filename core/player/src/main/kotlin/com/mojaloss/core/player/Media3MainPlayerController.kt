@@ -13,6 +13,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -28,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +71,8 @@ class Media3MainPlayerController(
     val qualityOptions: StateFlow<List<TrackOption>> = qualityState.asStateFlow()
     private val qualitySelection = MutableStateFlow<String?>(null)
     val selectedQualityId: StateFlow<String?> = qualitySelection.asStateFlow()
+    private val aspectRatioState = MutableStateFlow(DEFAULT_VIDEO_ASPECT_RATIO)
+    val videoAspectRatio: StateFlow<Float> = aspectRatioState.asStateFlow()
     val mediaTitle: String get() = descriptor?.title?.title.orEmpty()
     private data class Selection(val group: Tracks.Group, val index: Int)
     private var selections = emptyMap<String, Selection>()
@@ -79,9 +83,7 @@ class Media3MainPlayerController(
     private var appActive = true
     private var restoring = false
     private var requestedPlay = false
-    private var preparationStartedAt = 0L
-    private var stalledSince = 0L
-    private var trackPreparationUntil = 0L
+    private val recoveryClock = PlaybackRecoveryClock()
     private var lastReportAt = 0L
     private var retryCount = 0
     private var timeoutMessage: String? = null
@@ -93,11 +95,18 @@ class Media3MainPlayerController(
     init {
         checkMainThread()
         exoPlayer.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (!released) aspectRatioState.value = videoDisplayAspectRatio(
+                    videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
+            }
+
             override fun onEvents(player: Player, events: Player.Events) {
                 if (released) return
                 // Focus loss/system pause must cancel the stall timer too.
                 if (!player.playWhenReady) requestedPlay = false
-                if (player.playbackState == Player.STATE_READY) preparationStartedAt = 0L
+                // Only the first READY for this preparation starts the stall clock.
+                // Repeated READY events must not keep a genuinely stalled player alive.
+                if (player.playbackState == Player.STATE_READY) recoveryClock.onReady(SystemClock.elapsedRealtime())
                 publish()
             }
 
@@ -109,14 +118,14 @@ class Media3MainPlayerController(
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                     progress.requestSeek(newPosition.positionMs)
                 } else progress.resetBaseline()
-                stalledSince = SystemClock.elapsedRealtime()
+                recoveryClock.restartStallTimer(SystemClock.elapsedRealtime())
                 publish()
             }
 
             override fun onTracksChanged(tracks: Tracks) {
                 rebuildTracks(tracks)
                 // Time-limited exclusion; an unplayable track cannot suspend recovery forever.
-                trackPreparationUntil = SystemClock.elapsedRealtime() + 2_000
+                recoveryClock.prepareTracks(SystemClock.elapsedRealtime())
                 progress.resetBaseline()
                 if (CompatibleStreamPolicy.hasUndecodableTrack(
                         tracks.containsType(C.TRACK_TYPE_VIDEO), tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true),
@@ -177,6 +186,7 @@ class Media3MainPlayerController(
         }
         emitObservation(paused = true, stopped = true)
         this.descriptor = descriptor
+        aspectRatioState.value = DEFAULT_VIDEO_ASPECT_RATIO
         progress.reset()
         observationGate.reset()
         retryCount = 0
@@ -195,8 +205,7 @@ class Media3MainPlayerController(
         val source = descriptor ?: return
         timeoutMessage = null
         progress.resetBaseline()
-        preparationStartedAt = SystemClock.elapsedRealtime()
-        stalledSince = preparationStartedAt
+        recoveryClock.startPreparation(SystemClock.elapsedRealtime())
         val origin = MediaOriginPolicy(source.sessionScope.serverUrl)
         // An offline descriptor can never fall back to HTTP, including retry and cache misses.
         // Its factory is supplied by the account-bound download owner and has no upstream.
@@ -227,16 +236,16 @@ class Media3MainPlayerController(
     }
 
     override fun play() {
-        checkUsable()
+        if (!acceptUiCommand()) return
         if (!appActive || restoring || state.value.phase in listOf(PlaybackPhase.ERROR, PlaybackPhase.ENDED)) return
         requestedPlay = true
-        stalledSince = SystemClock.elapsedRealtime()
+        recoveryClock.restartStallTimer(SystemClock.elapsedRealtime())
         progress.resetBaseline()
         exoPlayer.play()
     }
 
     override fun pause() {
-        checkUsable()
+        if (!acceptUiCommand()) return
         requestedPlay = false
         exoPlayer.pause()
         progress.resetBaseline()
@@ -245,14 +254,14 @@ class Media3MainPlayerController(
     }
 
     override fun seekTo(positionMs: Long) {
-        checkUsable()
+        if (!acceptUiCommand()) return
         // Completed server sessions are replayed only after a fresh descriptor is negotiated.
         if (state.value.phase == PlaybackPhase.ENDED) return
         if (!exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return
         val duration = safeDuration()
         val target = positionMs.coerceAtLeast(0).let { if (duration > 0) it.coerceAtMost(duration) else it }
         progress.requestSeek(target)
-        stalledSince = SystemClock.elapsedRealtime()
+        recoveryClock.restartStallTimer(SystemClock.elapsedRealtime())
         exoPlayer.seekTo(target)
         publish()
     }
@@ -262,19 +271,19 @@ class Media3MainPlayerController(
     fun selectQuality(id: String?) = selectTrack(C.TRACK_TYPE_VIDEO, id)
 
     override fun setPlaybackSpeed(speed: Float) {
-        checkUsable()
+        if (!acceptUiCommand()) return
         if (!speed.isFinite() || speed !in .5f..2f ||
             !exoPlayer.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return
         // Change the retained player's clock, without opening another stream or preparing again.
         // A clock transition is not evidence of observed viewing progress.
         progress.resetBaseline()
-        stalledSince = SystemClock.elapsedRealtime()
+        recoveryClock.restartStallTimer(SystemClock.elapsedRealtime())
         exoPlayer.setPlaybackSpeed(speed)
         publish()
     }
 
     private fun selectTrack(type: Int, id: String?) {
-        checkUsable()
+        if (!acceptUiCommand()) return
         val selection = id?.let { selections[it] }
         if (id != null && (selection == null || selection.group.type != type)) return
         val parameters = exoPlayer.trackSelectionParameters.buildUpon()
@@ -283,7 +292,7 @@ class Media3MainPlayerController(
         if (selection != null) parameters.setOverrideForType(
             TrackSelectionOverride(selection.group.mediaTrackGroup, selection.index)
         )
-        trackPreparationUntil = SystemClock.elapsedRealtime() + 2_000
+        recoveryClock.beginTrackSelection(SystemClock.elapsedRealtime())
         progress.resetBaseline()
         exoPlayer.trackSelectionParameters = parameters.build()
         if (type == C.TRACK_TYPE_VIDEO) qualitySelection.value = id
@@ -291,7 +300,7 @@ class Media3MainPlayerController(
     }
 
     override fun retry() {
-        checkUsable()
+        if (!acceptUiCommand()) return
         if (!canRetry) return
         retryCount++
         progress.failSeek()
@@ -307,7 +316,7 @@ class Media3MainPlayerController(
         checkUsable()
         if (appActive == active) return
         appActive = active
-        stalledSince = SystemClock.elapsedRealtime()
+        recoveryClock.restartStallTimer(SystemClock.elapsedRealtime())
         progress.resetBaseline()
         if (!active) pause()
     }
@@ -317,10 +326,13 @@ class Media3MainPlayerController(
         checkUsable()
         if (restoring == value) return
         restoring = value
-        stalledSince = SystemClock.elapsedRealtime()
+        recoveryClock.restartStallTimer(SystemClock.elapsedRealtime())
         progress.resetBaseline()
         if (value) pause()
     }
+
+    internal val httpClientShutdownForTest: Boolean
+        get() = httpClient.dispatcher.executorService.isShutdown
 
     override fun release() {
         checkMainThread()
@@ -331,8 +343,14 @@ class Media3MainPlayerController(
         compatibleJob?.cancel()
         samplingJob.cancel()
         exoPlayer.release()
-        httpClient.dispatcher.cancelAll()
-        httpClient.connectionPool.evictAll()
+        val client = httpClient
+        // Closing active/idle TLS sockets on the main thread triggers NetworkOnMainThreadException;
+        // run teardown on IO independent of scope so onCleared() cleanup always finishes.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { client.dispatcher.cancelAll() }
+            runCatching { client.connectionPool.evictAll() }
+            runCatching { client.dispatcher.executorService.shutdown() }
+        }
         selections = emptyMap()
     }
 
@@ -341,21 +359,20 @@ class Media3MainPlayerController(
         if (descriptor == null || released || compatiblePending) return
         val now = SystemClock.elapsedRealtime()
         val advancing = progress.observe(exoPlayer.currentPosition, now,
-            exoPlayer.isPlaying && appActive && !restoring && now >= trackPreparationUntil)
+            exoPlayer.isPlaying && appActive && !restoring && !recoveryClock.isPreparingTracks(now))
         if (advancing) {
-            stalledSince = now
+            recoveryClock.restartStallTimer(now)
             if (now - lastReportAt >= 5_000) {
                 emitObservation(paused = false, advancing = true)
                 lastReportAt = now
             }
         }
         publish()
-        if (appActive && !restoring && requestedPlay && preparationStartedAt > 0 &&
-            now - preparationStartedAt >= 20_000) {
+        if (appActive && !restoring && requestedPlay && recoveryClock.preparationTimedOut(now)) {
             failWithRecovery("This video could not start. Retry once, or go back.")
         } else if (PlaybackRecoveryPolicy.shouldOfferRecovery(
                 state.value.phase, requestedPlay, appActive, restoring,
-                now < trackPreparationUntil, now - stalledSince)) {
+                recoveryClock.isPreparingTracks(now), recoveryClock.stalledForMs(now))) {
             failWithRecovery("Playback stopped advancing. Retry from the last playable position, or go back.")
         }
     }
@@ -428,7 +445,7 @@ class Media3MainPlayerController(
             error != null -> PlaybackPhase.ERROR
             exoPlayer.playbackState == Player.STATE_ENDED -> PlaybackPhase.ENDED
             !exoPlayer.playWhenReady && exoPlayer.playbackState == Player.STATE_BUFFERING -> PlaybackPhase.PAUSED
-            preparationStartedAt > 0 -> PlaybackPhase.PREPARING
+            recoveryClock.isPreparing -> PlaybackPhase.PREPARING
             exoPlayer.playbackState == Player.STATE_BUFFERING -> PlaybackPhase.BUFFERING
             exoPlayer.isPlaying -> PlaybackPhase.PLAYING
             exoPlayer.playbackState == Player.STATE_READY -> PlaybackPhase.PAUSED
@@ -482,6 +499,9 @@ class Media3MainPlayerController(
         else -> "This video could not play. Retry once, or go back."
     }
 
+    // Compose/lifecycle effects can outlive the episode they captured by one frame.
+    // Late transport commands must not crash or act on the replacement session.
+    private fun acceptUiCommand(): Boolean { checkMainThread(); return !released }
     private fun checkUsable() { checkMainThread(); check(!released) { "Player already released" } }
     private fun checkMainThread() { check(Looper.myLooper() == Looper.getMainLooper()) { "Use the player on the main thread" } }
 

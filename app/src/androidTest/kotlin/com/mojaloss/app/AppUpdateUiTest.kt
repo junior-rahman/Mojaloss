@@ -118,6 +118,19 @@ class AppUpdateUiTest {
         compose.runOnIdle { assertEquals(listOf("check"), calls) }
     }
 
+    @Test fun missingPublishedFeedIsNeutralAndNeverClaimsInstalledVersionIsLatest() {
+        compose.setContent { screen(AppUpdateState(AppUpdatePhase.NO_RELEASE, "0.1.11",
+            message = "No published update available. You can check again later.")) }
+        compose.onNodeWithText("No published update available", substring = false).assertIsDisplayed()
+        compose.onNodeWithText("You’re up to date").assertDoesNotExist()
+        compose.onNodeWithText("Try again", substring = false).assertDoesNotExist()
+        compose.onNodeWithText("Install update").assertDoesNotExist()
+        compose.onNodeWithText("Download update").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(calls.isEmpty()) }
+        compose.onNodeWithText("Check for updates").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("check"), calls) }
+    }
+
     @Test fun signedOutConnectionScreenUpdatesAreReachableWithoutConnecting() {
         compose.setContent { MojaLossTheme { MojaLossBackdrop(Modifier.fillMaxSize()) {
             connectionScreen(SessionState.SignedOut)

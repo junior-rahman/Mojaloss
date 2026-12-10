@@ -39,11 +39,12 @@ class JellyfinMediaRepository(
     private val catalogLoadOptions: CatalogLoadOptions = CatalogLoadOptions(),
     private val downloadCodecProbe: (container: String, streams: List<MediaStream>) -> Boolean = ::deviceSupportsDownload,
     /** Reported to the server as this client's version; the app passes its real build version. */
-    private val clientVersion: String = "0.1.8",
+    private val clientVersion: String = "0.1.17",
 ) : MediaRepository {
     private val applicationContext = context.applicationContext
     private val storage = PrivateStorage(applicationContext)
     private val catalogStorage = CatalogCacheStorage(applicationContext)
+    private val watchHistory = ObservedWatchStore(catalogStorage)
     private val generations = AtomicLong()
     private val sessionLock = Any()
     private val favoriteTransactions = FavoriteTransactions()
@@ -82,12 +83,20 @@ class JellyfinMediaRepository(
     private val seriesStartMutex = Mutex()
     private val seriesStartCache = linkedMapOf<String, TimedSeriesStart>()
     private data class TimedSeriesStart(val scope: SessionScope, val at: Long, val title: MediaTitle?)
-    private data class ProgressIndex(val scope: SessionScope? = null, val values: Map<String, Long> = emptyMap())
+    private data class ProgressIndex(val scope: SessionScope? = null, val values: Map<String, Long> = emptyMap(), val watched: Map<String, Boolean> = emptyMap())
     @Volatile private var progressIndex = ProgressIndex()
+    private val profileMutex = Mutex()
+    @Volatile private var profileCache: TimedProfile? = null
+    private data class TimedProfile(val scope: SessionScope, val at: Long, val profile: ServerProfile)
     private val genreMutex = Mutex()
     private val collectionMutex = Mutex()
+    private val platformPreviewMutex = Mutex()
+    private val platformPreviewCache = linkedMapOf<String, TimedTitles>()
     private val homeShelfPermits = Semaphore(2)
+    private val websiteTrendingMutex = Mutex()
+    private var websiteTrendingCache: TimedTitles? = null
     private val shelfMetadataMutex = Mutex()
+    private val libraryViewsMutex = Mutex()
     private val shelfQueryMutexes = ConcurrentHashMap<String, Mutex>()
     private val shelfMetadataCache = ConcurrentHashMap<String, TimedCollections>()
     @Volatile private var libraryViewsCache: TimedCollections? = null
@@ -348,36 +357,60 @@ class JellyfinMediaRepository(
         rememberedImageTags.clear()
         resumeCache.clear()
         recentUploadsCache = null
+        profileCache = null
         genreCache.clear()
         collectionCache = null
+        platformPreviewCache.clear()
         shelfMetadataCache.clear()
         libraryViewsCache = null
         shelfQueryMutexes.clear()
         seriesStartCache.clear()
         progressIndex = ProgressIndex()
+        watchHistory.clear()
         queryMemoryIndex = QueryMemoryIndex()
     }
+
+    override suspend fun serverProfile(force: Boolean): OperationResult<ServerProfile> =
+        request("Could not load your profile. Try again.") { connected -> profileMutex.withLock {
+            val saved = profileCache
+            if (!force && saved?.scope == connected.scope && System.currentTimeMillis() - saved.at in 0 until 300_000L)
+                return@withLock saved.profile
+            val profile = boundedRead(connected) { loadServerProfile(connected.api, connected.scope) }
+            publishCurrent(connected) { profileCache = TimedProfile(connected.scope, System.currentTimeMillis(), profile) }
+            profile
+        } }
 
     override suspend fun homeResume(kind: MediaKind?, force: Boolean): OperationResult<List<MediaTitle>> = sessionIo {
         val pending = session.value as? SessionState.Restoring
         if (active == null && pending != null) {
             val key = resumeKey(kind)
             val disk = catalogStorage.load(pending.scope.serverUrl, pending.account.id, key)
-            return@sessionIo if (disk != null && generations.get() == pending.scope.generation && session.value == pending)
-                OperationResult.Success(cachedSnapshot(disk, null, CatalogQuery(), verified = false).titles.take(RESUME_LIMIT).map { it.copy(isPlayable = false) })
-            else OperationResult.Failure("Reconnect your account to load Continue watching.")
+            val local = watchHistory.titles(pending.scope).filter { kind == null || it.kind == kind ||
+                kind == MediaKind.SERIES && it.kind == MediaKind.EPISODE }
+            return@sessionIo if ((disk != null || local.isNotEmpty()) && generations.get() == pending.scope.generation && session.value == pending) {
+                val saved = disk?.let { cachedSnapshot(it, null, CatalogQuery(), verified = false).titles }.orEmpty()
+                OperationResult.Success((local + saved).distinctBy { it.id }.filter { it.resumePositionMs > 0 }
+                    .take(RESUME_LIMIT).map { it.copy(isPlayable = false) })
+            } else OperationResult.Failure("Reconnect your account to load Continue watching.")
         }
-        request("Could not update Continue watching.") { connected -> resumeMutex.withLock {
+        request("Could not update Continue watching.", diagnosticStage = "home_resume") { connected -> progressMutex.withLock { resumeMutex.withLock {
+            fun withDeviceProgress(titles: List<MediaTitle>): List<MediaTitle> {
+                val local = watchHistory.titles(connected.scope).filter { kind == null ||
+                    it.kind == kind || kind == MediaKind.SERIES && it.kind == MediaKind.EPISODE }
+                val updated = titles.map { it.copy(localProgress = watchHistory.progress(connected.scope, it.id)) }
+                return (local.map { item -> updated.firstOrNull { it.id == item.id } ?: item } + updated)
+                    .distinctBy { it.id }.filter { it.resumePositionMs > 0 }.take(RESUME_LIMIT)
+            }
             val key = resumeKey(kind)
             val now = System.currentTimeMillis()
             val remembered = resumeCache[key]?.takeIf { it.scope == connected.scope }
             if (!force && remembered != null && now - remembered.at in 0 until RESUME_FRESHNESS_MILLIS)
-                return@withLock remembered.titles
+                return@withLock withDeviceProgress(remembered.titles)
             val disk = if (force) null else catalogStorage.load(connected.scope.serverUrl, connected.account.id, key)
             if (disk != null && now - disk.savedAtEpochMs in 0 until RESUME_FRESHNESS_MILLIS) {
                 val values = cachedSnapshot(disk, connected, CatalogQuery(), verified = true).titles.take(RESUME_LIMIT)
                 publishCurrent(connected) { resumeCache[key] = TimedTitles(connected.scope, disk.savedAtEpochMs, values) }
-                return@withLock values
+                return@withLock withDeviceProgress(values)
             }
             val result = boundedRead(connected) {
                 connected.api.itemsApi.getResumeItems(
@@ -391,7 +424,15 @@ class JellyfinMediaRepository(
                     enableImageTypes = listOf(ImageType.PRIMARY, ImageType.BACKDROP), enableTotalRecordCount = false,
                 ).content
             }
-            require(result.items.size <= RESUME_LIMIT) { "The service exceeded the Continue watching limit." }
+            val expectedTypes = when (kind) {
+                MediaKind.MOVIE -> setOf(BaseItemKind.MOVIE)
+                MediaKind.SERIES, MediaKind.EPISODE -> setOf(BaseItemKind.EPISODE)
+                null -> setOf(BaseItemKind.MOVIE, BaseItemKind.EPISODE)
+            }
+            require(result.startIndex == 0 && result.items.size <= RESUME_LIMIT &&
+                result.items.all { it.type in expectedTypes } && result.items.map { it.id }.distinct().size == result.items.size) {
+                "The service returned an unexpected Continue watching page."
+            }
             // The server returns resumable items most recently watched first. Keep that order:
             // re-sorting by release date put an older viewing ahead of the one just watched.
             val values = result.items.map { title(it, connected) }.distinctBy { it.id }
@@ -405,8 +446,8 @@ class JellyfinMediaRepository(
                     totalCount = values.size, nextStart = values.size,
                 ))
             }
-            values
-        } }
+            withDeviceProgress(values)
+        } } }
     }
 
     /** Deliberately separate from release-first discovery; only its visible bottom row requests it. */
@@ -461,31 +502,162 @@ class JellyfinMediaRepository(
     }
 
     override suspend fun platformCollections(force: Boolean): OperationResult<List<PlatformCollection>> =
-        request("Could not load collections.") { connected -> collectionMutex.withLock {
+        request("Could not load platforms. Try again.", diagnosticStage = "home_platform_sources") { connected ->
+            platformCollectionSources(connected, force)
+        }
+
+    /** Only server directory identities label the strip; neither studios nor provider IDs
+     * establish platform membership. An incomplete broad directory triggers bounded name
+     * searches rather than a whole-library scan. */
+    private suspend fun platformCollectionSources(connected: ActiveSession, force: Boolean): List<PlatformCollection> =
+        collectionMutex.withLock {
             val now = System.currentTimeMillis()
             val cached = collectionCache?.takeIf { it.scope == connected.scope }
             if (!force && cached != null && now - cached.at in 0 until CATALOG_FRESHNESS_MILLIS)
                 return@withLock cached.values
-            // Server names and IDs only. Studios/provider IDs do not establish platform membership.
-            val result = boundedRead(connected) {
-                connected.api.itemsApi.getItems(
-                    userId = UUID.fromString(connected.account.id), recursive = true, startIndex = 0, limit = METADATA_LIMIT,
-                    includeItemTypes = listOf(BaseItemKind.BOX_SET, BaseItemKind.COLLECTION_FOLDER),
-                    fields = emptyList(), enableImages = false, enableUserData = false, enableTotalRecordCount = false,
-                    sortBy = listOf(ItemSortBy.SORT_NAME), sortOrder = listOf(SortOrder.ASCENDING),
-                ).content
+            var directoryFailure: Exception? = null
+            val directories = try {
+                val first = platformMetadataPage(connected, null, METADATA_LIMIT)
+                platformMetadataTargets(first, METADATA_LIMIT)
+                val targeted = if (first.totalRecordCount > first.items.size) coroutineScope {
+                    val permits = Semaphore(2)
+                    PLATFORM_METADATA_TERMS.map { term -> async {
+                        permits.withPermit {
+                            platformMetadataPage(connected, term, SHELF_METADATA_LIMIT).also {
+                                platformMetadataTargets(it, SHELF_METADATA_LIMIT, requireComplete = true)
+                            }
+                        }
+                    } }.awaitAll()
+                } else emptyList()
+                // Validate all repeated raw IDs together, including types, before merging
+                // labels: a contradictory duplicate may not be resurrected by a later page.
+                val firstIds = first.items.map { it.id.toString() }.toSet()
+                validCollectionTargets((listOf(first) + targeted).flatMap { it.items }, includeFolders = true)
+                    .filter { it.id != UUID(0, 0).toString() &&
+                        (it.id in firstIds || recognizedPlatforms(listOf(it)).isNotEmpty()) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!canUseLibraryViewDiscovery(e)) throw e
+                directoryFailure = e
+                emptyList()
             }
-            require(result.items.size <= METADATA_LIMIT) { "The service exceeded the collection limit." }
-            val values = validCollectionTargets(result.items, includeFolders = false)
+            var values = mergePlatformTargets(listOf(directories))
+            if (recognizedPlatforms(values).size < PlatformBrand.entries.size) {
+                try {
+                    val libraries = authorizedLibraryViews(connected, force)
+                        .filter { recognizedPlatforms(listOf(it)).isNotEmpty() }
+                    values = mergePlatformTargets(listOf(directories, libraries))
+                    if (libraries.isEmpty() && directoryFailure != null) throw directoryFailure
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (directoryFailure != null || !canUseLibraryViewDiscovery(e)) throw e
+                    // A supported Items directory can stand alone on older servers that
+                    // do not implement UserViews. Network/auth failures remain failures.
+                }
+            }
             publishCurrent(connected) { collectionCache = TimedCollections(connected.scope, System.currentTimeMillis(), values) }
             values
+        }
+
+    private suspend fun platformMetadataPage(connected: ActiveSession, term: String?, limit: Int): BaseItemDtoQueryResult =
+        boundedRead(connected) {
+            connected.api.itemsApi.getItems(userId = UUID.fromString(connected.account.id), recursive = true,
+                startIndex = 0, limit = limit, searchTerm = term,
+                includeItemTypes = listOf(BaseItemKind.BOX_SET, BaseItemKind.COLLECTION_FOLDER, BaseItemKind.FOLDER),
+                fields = emptyList(), enableImages = false, enableUserData = false, enableTotalRecordCount = true,
+                sortBy = listOf(ItemSortBy.SORT_NAME), sortOrder = listOf(SortOrder.ASCENDING)).content
+        }
+
+    override suspend fun platformTitles(sourceId: String, force: Boolean): OperationResult<List<MediaTitle>> =
+        request("Could not load this platform. Try again.", diagnosticStage = "home_platform_titles") { connected -> platformPreviewMutex.withLock {
+            val id = runCatching { UUID.fromString(sourceId.trim()).toString() }.getOrNull()
+                ?: throw UserVisibleFailure("This platform changed. Retry to update it.", OperationRecovery.RESET_SOURCE)
+            val admitted = recognizedPlatforms(platformCollectionSources(connected, force)).flatMap { it.targets }
+            if (admitted.none { it.id == id })
+                throw UserVisibleFailure("This platform changed. Retry to update it.", OperationRecovery.RESET_SOURCE)
+            val now = System.currentTimeMillis()
+            val key = "home-platform-preview-v1|$id"
+            val memory = synchronized(sessionLock) { platformPreviewCache[id]?.takeIf { it.scope == connected.scope } }
+            if (!force && memory != null && now - memory.at in 0 until CATALOG_FRESHNESS_MILLIS)
+                return@withLock memory.titles
+            val disk = if (force) null else catalogStorage.load(connected.scope.serverUrl, connected.account.id, key)
+            if (disk != null && disk.titles.size <= PLATFORM_PREVIEW_LIMIT &&
+                disk.titles.all { it.kind in setOf(MediaKind.MOVIE, MediaKind.SERIES) } &&
+                now - disk.savedAtEpochMs in 0 until CATALOG_FRESHNESS_MILLIS) {
+                val values = cachedSnapshot(disk, connected, CatalogQuery(), verified = true).titles
+                publishCurrent(connected) { rememberPlatformPreview(id, TimedTitles(connected.scope, disk.savedAtEpochMs, values)) }
+                return@withLock values
+            }
+            val result = boundedRead(connected) {
+                connected.api.itemsApi.getItems(userId = UUID.fromString(connected.account.id), parentId = UUID.fromString(id), recursive = true,
+                    startIndex = 0, limit = PLATFORM_PREVIEW_LIMIT, includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
+                    collapseBoxSetItems = false, fields = catalogFields, enableUserData = true, enableImages = true,
+                    imageTypeLimit = 1, enableImageTypes = listOf(ImageType.PRIMARY, ImageType.BACKDROP),
+                    enableTotalRecordCount = false, sortBy = releaseSort, sortOrder = releaseSortOrder).content
+            }
+            val values = platformPreviewItems(result, PLATFORM_PREVIEW_LIMIT).map { title(it, connected) }
+            publishCurrent(connected) {
+                rememberPlatformPreview(id, TimedTitles(connected.scope, now, values))
+                // A fixed preview has no paging cursor. Full results use the independent
+                // parent-bound CatalogQuery; they never extend this twelve-card sidecar.
+                catalogStorage.save(CachedCatalog(connected.scope.serverUrl, connected.account.id,
+                    connected.account.displayName.ifBlank { "Account" }, now, true, cacheEntries(values), key, values.size, values.size))
+            }
+            values
         } }
+
+    private suspend fun websiteTrendingPage(connected: ActiveSession, start: Int, force: Boolean): HomeShelfPage = websiteTrendingMutex.withLock {
+        val now = System.currentTimeMillis()
+        val cached = websiteTrendingCache?.takeIf { it.scope == connected.scope && now - it.at in 0 until 300_000 }
+        val titles = if (cached != null && (!force || start > 0)) cached.titles else {
+            if (start != 0) throw UserVisibleFailure("Trending changed. Refresh the row.", OperationRecovery.RESTART_PAGING)
+            val ranking = boundedRead(connected) { WebsiteTrending.fetch() }.take(30)
+            val permits = Semaphore(3)
+            val matched = coroutineScope {
+                ranking.map { trend -> async {
+                    permits.withPermit {
+                        val result = boundedRead(connected) {
+                            connected.api.itemsApi.getItems(userId = UUID.fromString(connected.account.id),
+                                searchTerm = trend.name, recursive = true, startIndex = 0, limit = 20,
+                                includeItemTypes = listOf(if (trend.kind == MediaKind.MOVIE) BaseItemKind.MOVIE else BaseItemKind.SERIES),
+                                fields = catalogFields, enableUserData = true, enableImages = true, imageTypeLimit = 1).content
+                        }
+                        // A truncated search cannot establish a unique match.
+                        if (result.startIndex != 0 || result.items.size > 20 || result.totalRecordCount > result.items.size)
+                            return@withPermit null
+                        // Never open a guessed match or a website URL as a media item.
+                        val match = result.items.singleOrNull { item ->
+                            WebsiteTrending.name(item.name.orEmpty()) == WebsiteTrending.name(trend.name) &&
+                                (trend.year == null || (item.productionYear ?: item.premiereDate?.year) == trend.year) &&
+                                item.type == if (trend.kind == MediaKind.MOVIE) BaseItemKind.MOVIE else BaseItemKind.SERIES
+                        }
+                        match?.let { title(it, connected).copy(trendingRank = trend.rank) }
+                    }
+                } }.awaitAll().filterNotNull().distinctBy { it.id }
+            }
+            if (matched.isEmpty()) throw UserVisibleFailure("Trending loaded, but no matching titles are available in your library.")
+            if (!isCurrent(connected)) throw CancellationException("Account changed")
+            websiteTrendingCache = TimedTitles(connected.scope, now, matched)
+            matched
+        }
+        if (start > titles.size) throw UserVisibleFailure("Trending changed. Refresh the row.", OperationRecovery.RESTART_PAGING)
+        val items = titles.drop(start).take(HOME_SHELF_PAGE_SIZE)
+        HomeShelfPage(items, nextStart = (start + items.size).takeIf { it < titles.size }, totalCount = titles.size)
+    }
+
+    private fun rememberPlatformPreview(id: String, value: TimedTitles) {
+        platformPreviewCache.remove(id)
+        platformPreviewCache[id] = value
+        while (platformPreviewCache.size > MAX_PLATFORM_PREVIEWS) platformPreviewCache.remove(platformPreviewCache.keys.first())
+    }
 
     /** Visible Home rows are independent queries; they never replace the recent catalog. */
     override suspend fun homeShelf(kind: HomeShelfKind, sourceId: String?, startIndex: Int, force: Boolean): OperationResult<HomeShelfPage> =
         request("Could not load ${kind.displayName.lowercase()}. Try again.", diagnosticStage = "home_language_shelf") { connected -> homeShelfPermits.withPermit {
             require(startIndex >= 0)
             shelfQueryMutexes.getOrPut(kind.name) { Mutex() }.withLock {
+                if (kind == HomeShelfKind.TRENDING && WebsiteTrending.supported(connected.scope.serverUrl))
+                    return@withLock websiteTrendingPage(connected, startIndex, force)
                 val sources = shelfSources(connected, kind, force && startIndex == 0)
                 val requestedSource = sourceId?.let { value -> runCatching { UUID.fromString(value).toString() }.getOrNull()
                     ?: throw UserVisibleFailure("This section changed. Retry to update it.", OperationRecovery.RESET_SOURCE) }
@@ -564,7 +736,7 @@ class JellyfinMediaRepository(
         }
         val matches = categories.filter { matchesShelfSource(kind, it.name) }
         if (matches.isNotEmpty() || kind == HomeShelfKind.TRENDING) return@withLock matches
-        val libraries = languageLibraryViews(connected, force).filter { matchesShelfSource(kind, it.name) }
+        val libraries = authorizedLibraryViews(connected, force).filter { matchesShelfSource(kind, it.name) }
         // A failed search plus no authoritative library match is still a failure, never a
         // fabricated empty language row or a guess from dubbed audio/production country.
         if (libraries.isEmpty() && categoryFailure != null) throw categoryFailure
@@ -590,7 +762,10 @@ class JellyfinMediaRepository(
                         fields = emptyList(), enableImages = false, enableUserData = false, enableTotalRecordCount = false,
                         sortBy = listOf(ItemSortBy.SORT_NAME), sortOrder = listOf(SortOrder.ASCENDING)).content
                 }
-                require(result.items.size <= SHELF_METADATA_LIMIT && result.startIndex == 0) { "The service returned an unexpected category page." }
+                require(result.items.size <= SHELF_METADATA_LIMIT && result.startIndex == 0 &&
+                    result.items.all { it.type in setOf(BaseItemKind.BOX_SET, BaseItemKind.COLLECTION_FOLDER, BaseItemKind.FOLDER) }) {
+                    "The service returned an unexpected category page."
+                }
                 validCollectionTargets(result.items, includeFolders = true).also { accepted ->
                     publishCurrent(connected) {
                         shelfMetadataCache[term] = TimedCollections(connected.scope, now, accepted)
@@ -607,17 +782,17 @@ class JellyfinMediaRepository(
 
     /** /UserViews returns directory metadata, not playable titles. Some visible virtual library
      * views are not returned by a recursive /Items BoxSet/Folder text search. */
-    private suspend fun languageLibraryViews(connected: ActiveSession, force: Boolean): List<PlatformCollection> {
+    private suspend fun authorizedLibraryViews(connected: ActiveSession, force: Boolean): List<PlatformCollection> = libraryViewsMutex.withLock {
         val key = LIBRARY_VIEWS_KEY
         val now = System.currentTimeMillis()
         val remembered = libraryViewsCache?.takeIf { it.scope == connected.scope }
         if (!force && remembered != null && now - remembered.at in 0 until CATALOG_FRESHNESS_MILLIS)
-            return remembered.values
+            return@withLock remembered.values
         val disk = if (force) null else catalogStorage.load(connected.scope.serverUrl, connected.account.id, key)
         if (disk != null && disk.titles.size <= METADATA_LIMIT && now - disk.savedAtEpochMs in 0 until CATALOG_FRESHNESS_MILLIS) {
             val values = disk.titles.map { PlatformCollection(it.id, it.title) }
             publishCurrent(connected) { libraryViewsCache = TimedCollections(connected.scope, disk.savedAtEpochMs, values) }
-            return values
+            return@withLock values
         }
         val result = boundedRead(connected) {
             connected.api.userViewsApi.getUserViews(userId = UUID.fromString(connected.account.id),
@@ -625,7 +800,8 @@ class JellyfinMediaRepository(
         }
         // The library-directory API has no paging/limit parameter. Accept only a small complete
         // directory; never follow it into every library, and never truncate a mislabeled result.
-        require(result.startIndex == 0 && result.items.size <= METADATA_LIMIT && result.totalRecordCount == result.items.size) {
+        require(result.startIndex == 0 && result.items.size <= METADATA_LIMIT && result.totalRecordCount == result.items.size &&
+            result.items.all { it.type in setOf(BaseItemKind.BOX_SET, BaseItemKind.COLLECTION_FOLDER, BaseItemKind.FOLDER, BaseItemKind.USER_VIEW) }) {
             "The service returned an unexpected library directory."
         }
         val values = validCollectionTargets(result.items, includeFolders = true, includeLibraryViews = true)
@@ -635,7 +811,7 @@ class JellyfinMediaRepository(
                 connected.account.displayName.ifBlank { "Account" }, now, true,
                 values.map { CachedCatalogTitle(it.id, it.name) }, key, values.size, values.size))
         }
-        return values
+        values
     }
 
     override fun confirmedProgress(id: String): Long? {
@@ -644,11 +820,28 @@ class JellyfinMediaRepository(
         return index.values[id].takeIf { isCurrent(connected) && progressIndex === index }
     }
 
+    override suspend fun localProgress(id: String): LocalPlaybackProgress? = sessionIo {
+        val connected = active ?: return@sessionIo null
+        watchHistory.progress(connected.scope, id).takeIf { isCurrent(connected) }
+    }
+
+    override fun confirmedWatched(id: String): Boolean? {
+        val connected = active ?: return null
+        val index = progressIndex.takeIf { it.scope == connected.scope } ?: return null
+        return index.watched[id].takeIf { isCurrent(connected) && progressIndex === index }
+    }
+
     /** A series container is never prepared as media. Only a confirmed episode becomes its action. */
     override suspend fun seriesStart(seriesId: String, force: Boolean): OperationResult<MediaTitle?> =
         request("Could not find where to start this series. Try again.") { connected -> seriesStartMutex.withLock {
             val series = UUID.fromString(seriesId)
             val normalizedId = series.toString()
+            val localEpisode = watchHistory.titles(connected.scope).firstOrNull { it.seriesId == normalizedId }
+            if (localEpisode != null) {
+                val current = boundedRead(connected) { connected.api.userLibraryApi.getItem(UUID.fromString(localEpisode.id), UUID.fromString(connected.account.id)).content }
+                if (current.id.toString() == localEpisode.id && current.seriesId == series && current.type == BaseItemKind.EPISODE)
+                    return@withLock title(current, connected)
+            }
             val now = System.currentTimeMillis()
             val cached = synchronized(sessionLock) { seriesStartCache[normalizedId]?.takeIf { it.scope == connected.scope } }
             if (!force && cached != null && now - cached.at in 0 until RESUME_FRESHNESS_MILLIS) return@withLock cached.title
@@ -760,6 +953,26 @@ class JellyfinMediaRepository(
             EpisodePage(result.items.map { title(it, connected) }, next, result.totalRecordCount)
         }
 
+    override suspend fun episodeNeighbours(title: MediaTitle): OperationResult<EpisodeNeighbours> =
+        request("Could not load adjacent episodes. Try again.") { connected ->
+            val series = title.seriesId?.let(UUID::fromString)
+                ?: throw UserVisibleFailure("This video has no series.")
+            val result = boundedRead(connected) {
+                connected.api.tvShowsApi.getEpisodes(series, userId = UUID.fromString(connected.account.id),
+                    adjacentTo = UUID.fromString(title.id), fields = catalogFields, enableUserData = true,
+                    enableImages = true, imageTypeLimit = 1).content
+            }
+            val items = result.items
+            if (items.size > 3 || items.map { it.id }.distinct().size != items.size ||
+                items.any { it.type != BaseItemKind.EPISODE || it.seriesId != series })
+                throw UserVisibleFailure("The episode list changed. Reopen this series.")
+            val index = items.indexOfFirst { it.id.toString() == title.id }
+            if (index < 0) throw UserVisibleFailure("The episode list changed. Reopen this series.")
+            EpisodeNeighbours(title.id,
+                items.getOrNull(index - 1)?.let { title(it, connected) },
+                items.getOrNull(index + 1)?.let { title(it, connected) })
+        }
+
     private fun sectionNext(result: BaseItemDtoQueryResult, requestedStart: Int, limit: Int = SECTION_PAGE_SIZE, recovery: OperationRecovery = OperationRecovery.RETRY): Int? {
         val count = result.items.size
         if (result.startIndex != requestedStart || result.totalRecordCount < 0 || count > limit || result.items.map { it.id }.distinct().size != count)
@@ -795,6 +1008,25 @@ class JellyfinMediaRepository(
             delay(catalogLoadOptions.retryBackoffMillis * (attempt + 1))
         }
         error("Bounded read did not settle")
+    }
+
+    /** Playback POSTs must not inherit the read retry loop: a lost response does not
+     * prove the server did not accept the event. A later observed sample may retry. */
+    private suspend fun <T> boundedWrite(connected: ActiveSession, block: suspend () -> T): T {
+        val worker = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            if (!isCurrent(connected)) throw CancellationException("Account changed")
+            block()
+        }
+        synchronized(sessionLock) {
+            if (!isCurrent(connected)) { worker.cancel(); throw CancellationException("Account changed") }
+            inFlight[worker] = connected.scope.generation
+            worker.start()
+        }
+        try { return withTimeout(catalogLoadOptions.pageTimeoutMillis) { worker.await() } }
+        catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw CatalogPageTimeout(e)
+        } finally { worker.cancel(); inFlight.remove(worker) }
     }
 
     override suspend fun showCatalog(query: CatalogQuery) = sessionIo {
@@ -944,6 +1176,7 @@ class JellyfinMediaRepository(
     private data class CatalogPage(val start: Int, val total: Int, val titles: List<MediaTitle>)
 
     private suspend fun catalogPage(connected: ActiveSession, query: CatalogQuery, start: Int): CatalogPage {
+        val selectedGenres = validatedCatalogGenres(query.filter)
         for (attempt in 0..catalogLoadOptions.transientRetries) {
             // Owned by the app scope so a non-cooperative SDK decode cannot keep the UI deadline waiting.
             // This worker never publishes state; its result is accepted only by the current refresh.
@@ -961,7 +1194,8 @@ class JellyfinMediaRepository(
                     },
                     searchTerm = query.search.takeIf { it.isNotBlank() },
                     isFavorite = if (query.destination == Destination.MY_LIST) true else null,
-                    genres = query.filter.genre?.let { listOf(it) }, years = query.filter.year?.let { listOf(it) },
+                    genres = selectedGenres.takeIf { it.isNotEmpty() }, years = query.filter.year?.let { listOf(it) },
+                    personIds = query.personId?.let { listOf(UUID.fromString(it)) },
                     collapseBoxSetItems = false,
                     fields = catalogFields, enableUserData = true, enableImages = true,
                     enableTotalRecordCount = true, imageTypeLimit = 1,
@@ -979,6 +1213,14 @@ class JellyfinMediaRepository(
                     startIndex = start, limit = catalogLoadOptions.pageSize,
                 ).content
                 currentCoroutineContext().ensureActive()
+                val allowedTypes = when (query.filter.kind) {
+                    MediaKind.MOVIE -> setOf(BaseItemKind.MOVIE)
+                    MediaKind.SERIES -> setOf(BaseItemKind.SERIES)
+                    MediaKind.EPISODE -> setOf(BaseItemKind.EPISODE)
+                    null -> setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)
+                }
+                if (page.items.any { it.type !in allowedTypes || it.id == UUID(0, 0) })
+                    throw CatalogPaginationFailure("The server returned another category. Retry to update it.")
                 val ordered = if (query.filter.sort == "Release newest") releaseOrderedItems(page.items) else page.items
                 CatalogPage(page.startIndex, page.totalRecordCount, ordered.map {
                     currentCoroutineContext().ensureActive()
@@ -1134,6 +1376,8 @@ class JellyfinMediaRepository(
     }
 
     private fun cachedSnapshot(cached: CachedCatalog, connected: ActiveSession?, query: CatalogQuery, verified: Boolean): CatalogSnapshot {
+        val observationScope = (active?.scope ?: (session.value as? SessionState.Restoring)?.scope ?: connected?.scope)
+            ?.takeIf { it.serverUrl == cached.serverUrl && it.accountId == cached.accountId && it.generation == generations.get() }
         synchronized(sessionLock) {
             val owner = active?.scope ?: (session.value as? SessionState.Restoring)?.scope ?: connected?.scope
             if (owner?.generation == generations.get() && owner.accountId == cached.accountId && owner.serverUrl == cached.serverUrl) {
@@ -1156,7 +1400,8 @@ class JellyfinMediaRepository(
                 backdropUrl = if (verified) item.backdropTag?.let { requireNotNull(connected).api.imageApi.getItemImageUrl(id, ImageType.BACKDROP, maxWidth = 1440, tag = it, imageIndex = 0) } else null,
                 artworkHeaders = if (verified) mapOf("X-Emby-Token" to requireNotNull(requireNotNull(connected).api.accessToken)) else emptyMap(),
                 seriesId = item.seriesId, seasonNumber = item.seasonNumber, episodeNumber = item.episodeNumber,
-                confirmedResumeMs = item.confirmedResumeMs, favorite = item.favorite,
+                confirmedResumeMs = item.confirmedResumeMs, favorite = item.favorite, watched = item.watched,
+                localProgress = observationScope?.let { watchHistory.progress(it, item.id) },
             )
         },
         updatedAtEpochMs = cached.savedAtEpochMs,
@@ -1203,13 +1448,16 @@ class JellyfinMediaRepository(
                 runtimeMs = item.runtimeMs, isPlayable = item.isPlayable, isUpcoming = item.isUpcoming,
                 posterTag = imageTag(item.posterUrl), backdropTag = imageTag(item.backdropUrl),
                 seriesId = item.seriesId, seasonNumber = item.seasonNumber, episodeNumber = item.episodeNumber,
-                confirmedResumeMs = item.confirmedResumeMs, favorite = item.favorite,
+                confirmedResumeMs = item.confirmedResumeMs, favorite = item.favorite, watched = item.watched,
             )
         }
 
     override suspend fun details(id: String): OperationResult<MediaTitle> = request("Could not load this title.") { connected ->
         val favoriteVersion = favoriteTransactions.version
-        val item = connected.api.userLibraryApi.getItem(UUID.fromString(id), UUID.fromString(connected.account.id)).content
+        val itemId = UUID.fromString(id)
+        val item = boundedRead(connected) { connected.api.userLibraryApi.getItem(itemId, UUID.fromString(connected.account.id)).content }
+        if (item.id != itemId || item.type !in setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE))
+            throw UserVisibleFailure("This title changed. Open it again.")
         var mapped = title(item, connected)
         publishCurrent(connected) {
             favoriteTransactions.seed(id, mapped.favorite, favoriteVersion)
@@ -1231,6 +1479,8 @@ class JellyfinMediaRepository(
     private fun updateRememberedTitles(transform: (MediaTitle) -> MediaTitle) {
         rememberedCatalogs.replaceAll { _, snapshot -> snapshot.copy(titles = snapshot.titles.map(transform)) }
         resumeCache.replaceAll { _, snapshot -> snapshot.copy(titles = snapshot.titles.map(transform)) }
+        platformPreviewCache.replaceAll { _, snapshot -> snapshot.copy(titles = snapshot.titles.map(transform)) }
+        recentUploadsCache = recentUploadsCache?.let { it.copy(titles = it.titles.map(transform)) }
         publishQueryMemoryIndex()
     }
 
@@ -1249,8 +1499,11 @@ class JellyfinMediaRepository(
                 else connected.api.userLibraryApi.unmarkFavoriteItem(item, account)
             } catch (e: Exception) { expireIfNeeded(e, connected); throw e }
         }, read = {
-            try { connected.api.userLibraryApi.getItem(item, account).content.userData?.isFavorite
-                ?: throw UserVisibleFailure("The service did not return saved status.") }
+            try {
+                val readBack = connected.api.userLibraryApi.getItem(item, account).content
+                readBack.userData?.takeIf { readBack.id == item && it.itemId == item }?.isFavorite
+                    ?: throw UserVisibleFailure("The service did not return saved status.")
+            }
             catch (e: Exception) { expireIfNeeded(e, connected); throw e }
         }, publish = { action -> publishCurrent(connected, action) })
         publishCurrent(connected) {
@@ -1263,7 +1516,7 @@ class JellyfinMediaRepository(
                     // A membership change shifts every following raw offset in server favorites,
                     // so paged query caches are dropped. Home-feed caches whose order and cursor
                     // do not depend on favorites stay, with only this title's read-back state updated.
-                    val kept = (listOf(queryKey(CatalogQuery()), RECENT_UPLOADS_KEY, LIBRARY_VIEWS_KEY) +
+                    val kept = (listOf(queryKey(CatalogQuery()), RECENT_UPLOADS_KEY, LIBRARY_VIEWS_KEY, ObservedWatchStore.QUERY) +
                         RESUME_KINDS.map(::resumeKey) + HomeShelfKind.entries.map { shelfSourcesKey(shelfMetadataTerm(it)) })
                         .distinct().mapNotNull { key -> catalogStorage.load(connected.scope.serverUrl, connected.account.id, key) }
                     catalogStorage.clear()
@@ -1290,7 +1543,7 @@ class JellyfinMediaRepository(
 
     /** Fresh admission only. Downloading never opens a playback session or reads a file into RAM. */
     override suspend fun prepareDownload(id: String): OperationResult<DownloadSource> =
-        request("Could not prepare this download. Try again.") { connected ->
+        request("Could not prepare this download. Try again.", diagnosticStage = "download_admission") { connected ->
             val itemId = runCatching { UUID.fromString(id) }.getOrNull()
                 ?: throw UserVisibleFailure("This title is unavailable to download.")
             val currentUser = boundedRead(connected) { connected.api.userApi.getCurrentUser().content }
@@ -1362,22 +1615,27 @@ class JellyfinMediaRepository(
         // An already-dispatched old stop must complete before a fresh same-title session is prepared.
         progressMutex.withLock {
             val itemId = UUID.fromString(id)
-            val item = connected.api.userLibraryApi.getItem(itemId, UUID.fromString(connected.account.id)).content
+            val item = boundedRead(connected) {
+                connected.api.userLibraryApi.getItem(itemId, UUID.fromString(connected.account.id)).content
+            }
+            if (item.id != itemId) throw UserVisibleFailure("This title changed. Open it again to play.")
             val mapped = title(item, connected)
             if (!mapped.isPlayable) throw UserVisibleFailure("This title is not available to play.")
             if (!isCurrent(connected)) throw CancellationException("Account changed")
-            val resume = if (fromStart) 0L else mapped.confirmedResumeMs
+            val resume = if (fromStart) 0L else mapped.resumePositionMs
             // A transcode carries one audio track, chosen by the server. Ask for the viewer's
             // language when the single version has it; otherwise the server default stays.
             val preferredAudio = item.mediaSources.orEmpty().singleOrNull()?.mediaStreams.orEmpty()
                 .filter { it.type == MediaStreamType.AUDIO }.map { it.index to it.language }
                 .let { preferredAudioIndex(it, mutablePreferences.value.audioLanguage) }
-            val info = connected.api.mediaInfoApi.getPostedPlaybackInfo(itemId, PlaybackInfoDto(
-                userId = UUID.fromString(connected.account.id), deviceProfile = deviceStreamingProfile,
-                startTimeTicks = ticks(resume), audioStreamIndex = preferredAudio,
-                enableDirectPlay = allowDirectPlay, enableDirectStream = false,
-                enableTranscoding = true, autoOpenLiveStream = false, maxAudioChannels = 2
-            )).content
+            val info = boundedWrite(connected) {
+                connected.api.mediaInfoApi.getPostedPlaybackInfo(itemId, PlaybackInfoDto(
+                    userId = UUID.fromString(connected.account.id), deviceProfile = deviceStreamingProfile,
+                    startTimeTicks = ticks(resume), audioStreamIndex = preferredAudio,
+                    enableDirectPlay = allowDirectPlay, enableDirectStream = false,
+                    enableTranscoding = true, autoOpenLiveStream = false, maxAudioChannels = 2
+                )).content
+            }
             if (!isCurrent(connected)) throw CancellationException("Account changed")
             if (info.errorCode != null) throw UserVisibleFailure("The service could not provide a compatible stream.")
             if (info.playSessionId.isNullOrBlank()) throw UserVisibleFailure("The service did not identify the playback session.")
@@ -1412,7 +1670,7 @@ class JellyfinMediaRepository(
             val descriptor = PlaybackDescriptor(mapped, safeUrl, headers, connected.scope, info.playSessionId, source.id, resume,
                 streams.filter { it.type == MediaStreamType.AUDIO }.map { TrackOption(it.index.toString(), it.displayTitle ?: it.language ?: "Audio ${it.index}", it.language) },
                 subtitles, isDirectPlay = direct)
-            publishCurrent(connected) { records[id] = PlaybackRecord(descriptor, if (direct) PlayMethod.DIRECT_PLAY else PlayMethod.TRANSCODE) }
+            publishCurrent(connected) { records[itemId.toString()] = PlaybackRecord(descriptor, if (direct) PlayMethod.DIRECT_PLAY else PlayMethod.TRANSCODE) }
             descriptor
         }
     }
@@ -1429,70 +1687,98 @@ class JellyfinMediaRepository(
             if (cleanup != null) {
                 try {
                     currentCoroutineContext().ensureActive()
-                    connected.api.playStateApi.reportPlaybackStopped(cleanup)
+                    boundedWrite(connected) { connected.api.playStateApi.reportPlaybackStopped(cleanup) }
                     if (!currentRecord()) return@withLock
                     // No Start/Progress, read-back, or catalog/resume mutation for unobserved cleanup.
                     // Jellyfin 10.11 skips user-data updates for Failed=true; a normal Stop or
                     // omitted position may otherwise mark an unstarted item watched.
                     records.remove(observation.mediaId, record)
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    connectionDiagnostic(connected.scope.generation, "playback_report_cleanup", e)
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { expireIfNeeded(e, connected) /* retain record for cleanup retry */ }
+                catch (e: Exception) {
+                    connectionDiagnostic(connected.scope.generation, "playback_report_cleanup", e)
+                    expireIfNeeded(e, connected) // Retain record for cleanup retry.
+                }
                 return@withLock
             }
             if (!observation.observed) return@withLock
             // Scope/IDs above bind this to the main player's prepared descriptor. Final samples
             // carry its latest observed movement even when advancing=false; no seek target enters.
             val position = record.progress.observe(observation) ?: return@withLock
+            // Persist actual movement before any throttled or failed network report.
+            watchHistory.record(connected.scope, record.descriptor.title, observation)
             val now = System.nanoTime()
             if (record.started && !observation.paused && !terminal && now - record.progress.reportedAtNs < 15_000_000_000L) return@withLock
+            var reportStage = "playback_report_start"
             try {
                 val item = UUID.fromString(observation.mediaId)
                 if (!record.started) {
-                    connected.api.playStateApi.reportPlaybackStart(PlaybackStartInfo(canSeek = true, itemId = item,
-                        mediaSourceId = observation.mediaSourceId, isPaused = observation.paused, isMuted = false,
-                        positionTicks = ticks(position), playMethod = record.method, playSessionId = observation.playSessionId,
-                        repeatMode = RepeatMode.REPEAT_NONE, playbackOrder = PlaybackOrder.DEFAULT))
+                    boundedWrite(connected) {
+                        connected.api.playStateApi.reportPlaybackStart(PlaybackStartInfo(canSeek = true, itemId = item,
+                            mediaSourceId = observation.mediaSourceId, isPaused = observation.paused, isMuted = false,
+                            positionTicks = ticks(position), playMethod = record.method, playSessionId = observation.playSessionId,
+                            repeatMode = RepeatMode.REPEAT_NONE, playbackOrder = PlaybackOrder.DEFAULT))
+                    }
                     if (!currentRecord()) return@withLock
                     record.started = true
                 }
                 if (!currentRecord()) return@withLock
                 currentCoroutineContext().ensureActive()
-                if (terminal) connected.api.playStateApi.reportPlaybackStopped(PlaybackStopInfo(itemId = item,
-                    mediaSourceId = observation.mediaSourceId, positionTicks = ticks(position), playSessionId = observation.playSessionId, failed = false))
-                else connected.api.playStateApi.reportPlaybackProgress(PlaybackProgressInfo(canSeek = true, itemId = item,
-                    mediaSourceId = observation.mediaSourceId, isPaused = observation.paused, isMuted = false,
-                    positionTicks = ticks(position), playMethod = record.method, playSessionId = observation.playSessionId,
-                    repeatMode = RepeatMode.REPEAT_NONE, playbackOrder = PlaybackOrder.DEFAULT))
+                reportStage = if (terminal) "playback_report_stop" else "playback_report_progress"
+                boundedWrite(connected) {
+                    if (terminal) connected.api.playStateApi.reportPlaybackStopped(PlaybackStopInfo(itemId = item,
+                        mediaSourceId = observation.mediaSourceId, positionTicks = ticks(position), playSessionId = observation.playSessionId, failed = false))
+                    else connected.api.playStateApi.reportPlaybackProgress(PlaybackProgressInfo(canSeek = true, itemId = item,
+                        mediaSourceId = observation.mediaSourceId, isPaused = observation.paused, isMuted = false,
+                        positionTicks = ticks(position), playMethod = record.method, playSessionId = observation.playSessionId,
+                        repeatMode = RepeatMode.REPEAT_NONE, playbackOrder = PlaybackOrder.DEFAULT))
+                }
                 if (!currentRecord()) return@withLock
                 record.progress.postAcknowledged(now)
                 // A successful POST is not sufficient: only server read-back changes confirmed resume.
-                val readBack = connected.api.userLibraryApi.getItem(item, UUID.fromString(connected.account.id)).content
+                reportStage = "playback_report_readback"
+                val readBack = boundedRead(connected) {
+                    connected.api.userLibraryApi.getItem(item, UUID.fromString(connected.account.id)).content
+                }
                 val userData = readBack.userData?.takeIf { readBack.id == item && it.itemId == item && it.playbackPositionTicks >= 0 }
                 if (!currentRecord()) return@withLock
                 if (userData != null) {
                     val confirmed = millis(userData.playbackPositionTicks)
                     val settled = record.progress.readBack(confirmed, observation.ended && userData.played)
+                    watchHistory.acknowledge(connected.scope, observation.mediaId, confirmed, userData.played)
                     publishCurrent(connected) {
                         if (currentRecord()) {
                             mutableCatalog.update { snapshot -> snapshot.copy(titles = snapshot.titles.map {
-                                if (it.id == observation.mediaId) it.copy(confirmedResumeMs = confirmed) else it
+                                if (it.id == observation.mediaId) it.copy(confirmedResumeMs = confirmed, watched = userData.played, localProgress = watchHistory.progress(connected.scope, it.id)) else it
                             }) }
-                            updateRememberedTitles { if (it.id == observation.mediaId) it.copy(confirmedResumeMs = confirmed) else it }
+                            updateRememberedTitles { if (it.id == observation.mediaId) it.copy(confirmedResumeMs = confirmed, watched = userData.played, localProgress = watchHistory.progress(connected.scope, it.id)) else it }
                             val updatedProgress = if (progressIndex.scope == connected.scope) progressIndex.values.toMutableMap() else linkedMapOf()
                             updatedProgress.remove(observation.mediaId)
                             updatedProgress[observation.mediaId] = confirmed
                             while (updatedProgress.size > MAX_PROGRESS_ITEMS) updatedProgress.remove(updatedProgress.keys.first())
-                            progressIndex = ProgressIndex(connected.scope, updatedProgress.toMap())
+                            val watched = if (progressIndex.scope == connected.scope) progressIndex.watched.toMutableMap() else linkedMapOf()
+                            watched[observation.mediaId] = userData.played
+                            progressIndex = ProgressIndex(connected.scope, updatedProgress.toMap(), watched.filterKeys { it in updatedProgress })
                             seriesStartCache.clear()
                             invalidateResumeCache(connected)
                             saveCatalog(connected)
                         }
                     }
                     if (terminal && settled) records.remove(observation.mediaId, record)
-                } else record.progress.acknowledgementFailed()
+                } else {
+                    record.progress.acknowledgementFailed()
+                    connectionDiagnostic(connected.scope.generation, reportStage, IllegalArgumentException("Unverified playback read-back"))
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                record.progress.acknowledgementFailed()
+                connectionDiagnostic(connected.scope.generation, reportStage, e)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 record.progress.acknowledgementFailed()
+                connectionDiagnostic(connected.scope.generation, reportStage, e)
                 expireIfNeeded(e, connected)
             }
         }
@@ -1590,34 +1876,19 @@ class JellyfinMediaRepository(
             cast = item.people.orEmpty().filter { it.type == PersonKind.ACTOR }.map {
                 CastMember(it.name.orEmpty(), it.role.orEmpty(), it.primaryImageTag?.let { tag ->
                     connected.api.imageApi.getItemImageUrl(it.id, ImageType.PRIMARY, maxWidth = 240, tag = tag)
-                }, mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)))
+                }, mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+                    id = it.id.takeIf { id -> id != UUID(0, 0) }?.toString())
             },
             // Jellyfin critic/community numbers do not prove Rotten Tomatoes source/scale.
             ratings = emptyList(), seriesId = item.seriesId?.toString(), seasonNumber = item.parentIndexNumber, episodeNumber = item.indexNumber,
-            confirmedResumeMs = millis(item.userData?.playbackPositionTicks ?: 0), favorite = item.userData?.isFavorite == true,
-            artworkHeaders = mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)))
+            confirmedResumeMs = millis(item.userData?.playbackPositionTicks ?: 0), favorite = item.userData?.isFavorite == true, watched = item.userData?.played == true,
+            artworkHeaders = mapOf("X-Emby-Token" to requireNotNull(connected.api.accessToken)),
+            localProgress = watchHistory.progress(connected.scope, item.id.toString()))
     }
 
     companion object {
-        private fun normalizeQuery(query: CatalogQuery) = query.copy(
-            search = query.search.trim().take(512),
-            parentId = query.parentId?.trim()?.takeIf { it.isNotEmpty() }?.let { UUID.fromString(it).toString() },
-            filter = query.filter.copy(genre = query.filter.genre?.trim()?.takeIf { it.isNotBlank() },
-                // Explicit alphabetical/upload views remain choices. Unknown or legacy default
-                // labels migrate to actual release dates, never silently to alphabetical order.
-                sort = query.filter.sort.takeIf { it in setOf("Title", "Release newest", "Recently added") } ?: "Release newest"),
-        )
-        private fun queryKey(query: CatalogQuery): String {
-            if (query == CatalogQuery()) return HOME_CATALOG_QUERY_KEY
-            val parts = listOf(query.destination.name, query.filter.kind?.name.orEmpty(), query.filter.genre.orEmpty(),
-                query.filter.year?.toString().orEmpty(), query.filter.sort, query.search)
-            // A changed release order must never reuse the old cursor or cards. Explicit
-            // alphabetical/upload views retain their authenticated fingerprints.
-            val version = if (query.filter.sort == "Release newest") "catalog-query-v3-release-year|"
-                else if (query.destination == Destination.HOME || query.parentId != null) "catalog-query-v2|" else "catalog-query-v1|"
-            val identity = if (version == "catalog-query-v1|") parts else parts + query.parentId.orEmpty()
-            return version + identity.joinToString("|") { "${it.length}:$it" }
-        }
+        private fun normalizeQuery(query: CatalogQuery) = normalizeCatalogQuery(query)
+        private fun queryKey(query: CatalogQuery): String = catalogQueryKey(query)
         private const val RECENT_UPLOADS_KEY = "home-recent-uploads-v1"
         private const val LIBRARY_VIEWS_KEY = "home-language-library-views-v1"
         private val RESUME_KINDS = listOf(null, MediaKind.MOVIE, MediaKind.SERIES, MediaKind.EPISODE)
@@ -1628,6 +1899,8 @@ class JellyfinMediaRepository(
         private const val GENRE_FRESHNESS_MILLIS = 60 * 60_000L
         private const val RESUME_LIMIT = 12
         private const val RECENT_UPLOADS_LIMIT = 12
+        private const val PLATFORM_PREVIEW_LIMIT = 12
+        private const val MAX_PLATFORM_PREVIEWS = 12
         private const val METADATA_LIMIT = 60
         private const val SECTION_PAGE_SIZE = 50
         private const val EPISODE_PAGE_SIZE = 20
@@ -1700,10 +1973,11 @@ private fun downloadContainerMime(container: String): String? = when (container)
 private fun deviceSupportsDownload(container: String, streams: List<MediaStream>): Boolean = runCatching {
     if (downloadContainerMime(container) == null) return@runCatching false
     val playable = streams.filter { it.type == MediaStreamType.VIDEO || it.type == MediaStreamType.AUDIO }
-    if (playable.none { it.type == MediaStreamType.VIDEO } || playable.any { it.isExternal || it.dvProfile != null })
+    if (playable.none { it.type == MediaStreamType.VIDEO })
         return@runCatching false
     val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
-    playable.all { stream ->
+    fun supported(stream: MediaStream): Boolean {
+        if (stream.isExternal || stream.dvProfile != null) return false
         val mime = when (stream.codec?.lowercase()) {
             "h264", "avc" -> "video/avc"
             "hevc", "h265" -> "video/hevc"
@@ -1719,13 +1993,13 @@ private fun deviceSupportsDownload(container: String, streams: List<MediaStream>
             "flac" -> "audio/flac"
             "opus" -> "audio/opus"
             "vorbis" -> "audio/vorbis"
-            else -> return@all false
+            else -> return false
         }
-        if (mime.startsWith("video/") != (stream.type == MediaStreamType.VIDEO)) return@all false
+        if (mime.startsWith("video/") != (stream.type == MediaStreamType.VIDEO)) return false
         val format = MediaFormat().apply {
             setString(MediaFormat.KEY_MIME, mime)
             if (stream.type == MediaStreamType.VIDEO) {
-                if ((stream.width ?: 0) <= 0 || (stream.height ?: 0) <= 0) return@all false
+                if ((stream.width ?: 0) <= 0 || (stream.height ?: 0) <= 0) return false
                 val profile = when (mime) {
                     "video/avc" -> when (stream.profile?.lowercase()?.replace(" ", "")) {
                         "baseline", "constrainedbaseline" -> CodecProfileLevel.AVCProfileBaseline
@@ -1735,24 +2009,24 @@ private fun deviceSupportsDownload(container: String, streams: List<MediaStream>
                         "high10" -> CodecProfileLevel.AVCProfileHigh10
                         "high422" -> CodecProfileLevel.AVCProfileHigh422
                         "high444", "high444predictive" -> CodecProfileLevel.AVCProfileHigh444
-                        else -> return@all false
+                        else -> return false
                     }
                     "video/hevc" -> when (stream.profile?.lowercase()?.replace(" ", "")) {
                         "main" -> CodecProfileLevel.HEVCProfileMain
                         "main10" -> CodecProfileLevel.HEVCProfileMain10
-                        else -> return@all false
+                        else -> return false
                     }
                     "video/x-vnd.on2.vp9" -> when (stream.profile?.lowercase()?.replace(" ", "")) {
                         "profile0", "0" -> CodecProfileLevel.VP9Profile0
                         "profile1", "1" -> CodecProfileLevel.VP9Profile1
                         "profile2", "2" -> CodecProfileLevel.VP9Profile2
                         "profile3", "3" -> CodecProfileLevel.VP9Profile3
-                        else -> return@all false
+                        else -> return false
                     }
                     "video/av01" -> when {
                         stream.bitDepth == 10 -> CodecProfileLevel.AV1ProfileMain10
                         stream.bitDepth == 8 -> CodecProfileLevel.AV1ProfileMain8
-                        else -> return@all false
+                        else -> return false
                     }
                     else -> null
                 }
@@ -1761,14 +2035,15 @@ private fun deviceSupportsDownload(container: String, streams: List<MediaStream>
                 setInteger(MediaFormat.KEY_HEIGHT, requireNotNull(stream.height))
                 (stream.averageFrameRate ?: stream.realFrameRate)?.takeIf { it > 0 }?.let { setFloat(MediaFormat.KEY_FRAME_RATE, it) }
             } else {
-                if ((stream.channels ?: 0) <= 0 || (stream.sampleRate ?: 0) <= 0) return@all false
+                if ((stream.channels ?: 0) <= 0 || (stream.sampleRate ?: 0) <= 0) return false
                 setInteger(MediaFormat.KEY_CHANNEL_COUNT, requireNotNull(stream.channels))
                 setInteger(MediaFormat.KEY_SAMPLE_RATE, requireNotNull(stream.sampleRate))
             }
         }
-        decoders.any { decoder ->
+        return decoders.any { decoder ->
             decoder.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
                 runCatching { decoder.getCapabilitiesForType(mime).isFormatSupported(format) }.getOrDefault(false)
         }
     }
+    hasPlayableDownloadTracks(playable, ::supported)
 }.getOrDefault(false)

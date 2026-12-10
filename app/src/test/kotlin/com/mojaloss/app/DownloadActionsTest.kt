@@ -19,6 +19,18 @@ class DownloadActionsTest {
         assertFalse(canRequestDownload(movie, null, true))
         assertFalse(canRequestDownload(movie, scope, false))
     }
+    @Test fun admittedSourceMustMatchTheRequestedTitleAndExactServerAccountGeneration() {
+        val admitted = DownloadSource(movie, "https://media.example.test/file", scope)
+        assertTrue(isAdmittedDownloadSource(movie.id, scope, admitted))
+        for (wrong in listOf(
+            admitted.copy(title = movie.copy(id = "another")),
+            admitted.copy(title = movie.copy(kind = MediaKind.SERIES)),
+            admitted.copy(title = movie.copy(isUpcoming = true)),
+            admitted.copy(sessionScope = scope.copy(serverUrl = "https://another.example.test")),
+            admitted.copy(sessionScope = scope.copy(accountId = "another")),
+            admitted.copy(sessionScope = scope.copy(generation = scope.generation + 1)),
+        )) assertFalse(isAdmittedDownloadSource(movie.id, scope, wrong))
+    }
     @Test fun seasonAcceptsOnlyItsOwnRegularEpisodesAndDoesNotInferDownloadPermission() {
         assertTrue(validateSeasonDownloadPage("series", season, 0, emptySet(),
             EpisodePage(listOf(episode(1)), nextStart = 1)) is OperationResult.Success)

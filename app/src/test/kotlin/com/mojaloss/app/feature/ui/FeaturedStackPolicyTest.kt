@@ -6,95 +6,61 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeaturedStackPolicyTest {
-    @Test fun eitherTerminalSwipeOpensReleasesWithoutChangingEarlierCardDirections() {
-        for (total in listOf(1, 2, 8)) {
-            for (delta in listOf(-1, 1)) assertTrue(featuredSwipeOpensReleases(total - 1, total, delta, true))
-            for (page in 0 until total - 1) for (delta in listOf(-1, 1))
-                assertTrue(!featuredSwipeOpensReleases(page, total, delta, true))
+    @Test fun cardWidthLeavesAnAdjacentPosterVisibleAndCapsFoldableWidths() {
+        for (width in listOf(280f, 328f, 400f, 600f, 900f)) {
+            val card = featuredCardWidth(width)
+            assertTrue(card < width)
+            assertTrue(card <= 320f)
         }
+        assertEquals(209.92f, featuredCardWidth(328f), .01f)
+        assertEquals(160f, featuredCardWidth(160f), 0f)
     }
 
-    @Test fun cancelledSwipesAndUnavailableDiscoveryCannotOpenAReleasePage() {
-        assertTrue(!featuredSwipeOpensReleases(0, 0, 1, true))
-        assertTrue(!featuredSwipeOpensReleases(0, 1, null, true))
-        assertTrue(!featuredSwipeOpensReleases(0, 1, -1, false))
-        assertTrue(!featuredSwipeOpensReleases(0, 1, 1, false))
+    @Test fun largeFontCaptionsCannotOverflowTheUniformPortraitHeight() {
+        assertEquals(360f, featuredCardHeight(240f, 150f), 0f)
+        assertEquals(452f, featuredCardHeight(240f, 340f), 0f)
     }
 
-    @Test fun incomingIsAlwaysCenteredAndRisesAsEitherOutgoingDirectionAdvances() {
-        val resting = featuredIncomingTransform(0f, 24f, true)
-        for (direction in listOf(-1, 1)) {
-            var previousY = resting.translationY
-            for (distance in listOf(0f, 75f, 150f, 225f, 300f, 330f)) {
-                val progress = kotlin.math.abs(distance * direction) / 300f
-                val transform = featuredIncomingTransform(progress, 24f, true)
-                assertEquals(0f, transform.translationX, 0f)
-                assertTrue(transform.translationY >= 0f && transform.translationY <= previousY)
-                assertTrue(transform.scale in .94f..1f)
-                previousY = transform.translationY
-            }
-            assertEquals(0f, previousY, 0f)
-        }
+    @Test fun selectionFollowsIdentityAcrossReorderingAndBoundsRemoval() {
+        assertEquals(0, featuredRetainedPage(listOf("b", "a", "c"), "b", 1))
+        assertEquals(1, featuredRetainedPage(listOf("a", "b"), "removed", 5))
+        assertEquals(0, featuredRetainedPage(emptyList(), "removed", 5))
+        assertEquals(0, featuredRetainedPage(listOf("a"), null, -1))
     }
 
-    @Test fun reducedMotionKeepsIncomingAtFinalGeometryAndNeverTiltsOrSlidesIt() {
-        for (progress in listOf(0f, .25f, .5f, .75f, 1f)) {
-            assertEquals(FeaturedIncomingTransform(0f, 0f, 1f), featuredIncomingTransform(progress, 24f, false))
-            for (direction in listOf(-1, 1)) assertEquals(FeaturedOutgoingTransform(),
-                featuredOutgoingTransform(progress, 300f, 24f, direction, false))
-        }
+    @Test fun backgroundBlendIsContinuousWhenPagerChangesItsNearestPage() {
+        val before = featuredColorPosition(0, .49f, 3)
+        val after = featuredColorPosition(1, -.49f, 3)
+        assertEquals(0, before.from); assertEquals(1, before.to)
+        assertEquals(0, after.from); assertEquals(1, after.to)
+        assertEquals(.49f, before.fraction, .001f)
+        assertEquals(.51f, after.fraction, .001f)
+        assertEquals(featuredColorPosition(1, -.25f, 3), featuredColorPosition(0, .75f, 3))
     }
 
-    @Test fun outgoingReturnsToTheCenteredRearSlotInBothDirectionsInsteadOfLeavingTheDeck() {
-        for (direction in listOf(-1, 1)) {
-            var previousY = 0f
-            var previousScale = 1f
-            for (step in 0..100) {
-                val progress = step / 100f
-                val outgoing = featuredOutgoingTransform(progress, 300f, 24f, direction, true)
-                assertTrue("A card must remain inside the deck's small gesture arc", kotlin.math.abs(outgoing.translationX) <= 42f)
-                assertTrue(outgoing.translationX * direction >= 0f)
-                assertTrue(outgoing.translationY >= previousY)
-                assertTrue(outgoing.scale <= previousScale)
-                assertEquals(progress >= .5f, outgoing.behindIncoming)
-                previousY = outgoing.translationY
-                previousScale = outgoing.scale
-            }
-            assertEquals(FeaturedOutgoingTransform(translationY = 24f, scale = .94f, behindIncoming = true),
-                featuredOutgoingTransform(1f, 300f, 24f, direction, true))
-            assertEquals(FeaturedOutgoingTransform(), featuredOutgoingTransform(0f, 300f, 24f, direction, true))
-        }
+    @Test fun backgroundIndicesStayInsideTheRealTitlesIncludingTerminalAndEmptyCases() {
+        assertEquals(FeaturedColorPosition(2, 2, 0f), featuredColorPosition(3, .2f, 3))
+        assertEquals(FeaturedColorPosition(0, 1, 0f), featuredColorPosition(0, -.4f, 3))
+        assertEquals(FeaturedColorPosition(0, 0, 0f), featuredColorPosition(8, .3f, 0))
+        assertEquals(FeaturedColorPosition(1, 2, 0f), featuredColorPosition(1, Float.NaN, 3))
     }
 
-    @Test fun outgoingDirectionalArcMirrorsAndReturnsWhileIncomingStaysCentered() {
-        for (progress in listOf(.1f, .25f, .5f, .75f, .9f)) {
-            val left = featuredOutgoingTransform(progress, 300f, 24f, -1, true)
-            val right = featuredOutgoingTransform(progress, 300f, 24f, 1, true)
-            assertEquals(-left.translationX, right.translationX, 0f)
-            assertEquals(-left.rotationZ, right.rotationZ, 0f)
-            assertEquals(left.scale, right.scale, 0f)
-            assertEquals(left.translationY, right.translationY, 0f)
-            assertEquals(0f, featuredIncomingTransform(progress, 24f, true).translationX, 0f)
-        }
-        assertTrue(kotlin.math.abs(featuredOutgoingTransform(.9f, 300f, 24f, -1, true).translationX) <
-            kotlin.math.abs(featuredOutgoingTransform(.5f, 300f, 24f, -1, true).translationX))
+    @Test fun dominantColorIgnoresLetterboxAndTransparentPixels() {
+        val red = 0xffc42d29.toInt()
+        val pixels = IntArray(100) { if (it < 60) 0xff000000.toInt() else if (it < 70) 0x0000ff00 else red }
+        assertEquals(red, featuredDominantColor(pixels))
+        assertNull(featuredDominantColor(intArrayOf(0x00000000, 0x1000ff00)))
+        assertNull(featuredDominantColor(intArrayOf()))
     }
 
-    @Test fun uncommittedDraggingCannotSwapDepthOrPullTheCardOutOfTheDeck() {
-        for (displacement in listOf(-3_000f, -300f, -150f, -75f, 0f, 75f, 150f, 300f, 3_000f)) {
-            val progress = featuredDragProgress(displacement, 300f)
-            assertTrue(progress in 0f.. .45f)
-            assertTrue(!featuredOutgoingTransform(progress, 300f, 24f, if (displacement < 0) -1 else 1, true).behindIncoming)
-        }
-        assertEquals(.25f, featuredDragProgress(-75f, 300f), 0f)
-        assertEquals(.45f, featuredDragProgress(300f, 300f), 0f)
+    @Test fun aTinySaturatedAccentCannotOverrideTheMainArtworkRegion() {
+        val blue = 0xff265591.toInt()
+        val pixels = IntArray(100) { if (it < 90) blue else 0xffef3155.toInt() }
+        assertEquals(blue, featuredDominantColor(pixels))
     }
 
-    @Test fun horizontalCommitRequiresDeliberateDistanceOrFlingWithARealDisplacement() {
-        assertEquals(1, featuredSwipeDelta(-90f, 300f, 0f, 850f))
-        assertEquals(-1, featuredSwipeDelta(90f, 300f, 0f, 850f))
-        assertNull(featuredSwipeDelta(5f, 300f, 4_000f, 850f))
-        assertNull(featuredSwipeDelta(45f, 300f, 100f, 850f))
-        assertEquals(1, featuredSwipeDelta(-45f, 300f, -1_000f, 850f))
+    @Test fun grayscaleAndNearlyBlackArtworkRetainTheirOwnAtmosphere() {
+        assertEquals(0xff787878.toInt(), featuredDominantColor(IntArray(50) { 0xff787878.toInt() }))
+        assertEquals(0xff111111.toInt(), featuredDominantColor(IntArray(50) { 0xff111111.toInt() }))
     }
 }

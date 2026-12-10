@@ -228,9 +228,9 @@ class CatalogRecoveryUiTest {
                 }
             }
         }
-        compose.onNodeWithText("Save").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("details-save").performScrollTo().assertIsNotEnabled()
         compose.runOnIdle { canSave.value = true }
-        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.onNodeWithTag("details-save").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, saves) }
     }
 

@@ -12,7 +12,8 @@ data class CatalogQuery(
     val filter: BrowseFilter = BrowseFilter(),
     val search: String = "",
     /** A verified server collection ID, never a guessed streaming-platform label. */
-    val parentId: String? = null
+    val parentId: String? = null,
+    val personId: String? = null
 )
 sealed interface SessionState {
     data object SignedOut : SessionState
@@ -27,9 +28,12 @@ data class CastMember(
     val name: String,
     val role: String = "",
     val imageUrl: String? = null,
-    val artworkHeaders: Map<String, String> = emptyMap()
+    val artworkHeaders: Map<String, String> = emptyMap(),
+    val id: String? = null
 )
 data class Rating(val source: String, val label: String, val value: String)
+data class LocalPlaybackProgress(val positionMs: Long, val ended: Boolean = false)
+
 data class MediaTitle(
     val id: String,
     val title: String,
@@ -50,8 +54,15 @@ data class MediaTitle(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val confirmedResumeMs: Long = 0,
-    val favorite: Boolean = false
-)
+    val favorite: Boolean = false,
+    /** Server-confirmed completion, independent from a resume position that can reset to zero. */
+    val watched: Boolean = false,
+    val localProgress: LocalPlaybackProgress? = null,
+    val trendingRank: Int? = null,
+) {
+    val resumePositionMs: Long get() = localProgress?.let { if (it.ended) 0 else it.positionMs } ?: confirmedResumeMs
+    val isWatched: Boolean get() = watched || localProgress?.ended == true
+}
 data class CatalogSnapshot(
     val status: ContentStatus = ContentStatus.LOADING,
     val titles: List<MediaTitle> = emptyList(),
@@ -95,6 +106,18 @@ data class EpisodeSectionState(
     val hasMoreSeasons: Boolean = false,
     val isLoadingMoreSeasons: Boolean = false
 )
+data class EpisodeNeighbours(
+    val currentId: String,
+    val previous: MediaTitle? = null,
+    val next: MediaTitle? = null,
+)
+data class EpisodeNavigationState(
+    val currentId: String? = null,
+    val previous: MediaTitle? = null,
+    val next: MediaTitle? = null,
+    val loading: Boolean = false,
+    val message: String? = null,
+)
 data class HomeResumeState(
     val status: ContentStatus = ContentStatus.LOADING,
     val titles: List<MediaTitle> = emptyList(),
@@ -105,6 +128,12 @@ data class PlatformCollection(val id: String, val name: String)
 data class PlatformCollectionsState(
     val status: ContentStatus = ContentStatus.LOADING,
     val collections: List<PlatformCollection> = emptyList(),
+    val message: String? = null
+)
+data class PlatformPreviewState(
+    val sourceId: String? = null,
+    val status: ContentStatus = ContentStatus.LOADING,
+    val titles: List<MediaTitle> = emptyList(),
     val message: String? = null
 )
 data class GenreOptionsState(
@@ -173,12 +202,24 @@ data class AppPreferences(
     val subtitleLanguage: String = "Off",
     val autoplayNext: Boolean = false
 )
+const val MAX_FILTER_GENRES = 60
+const val MAX_FILTER_GENRE_LENGTH = 128
+const val MAX_FILTER_GENRE_CHARACTERS = 2048
+
+fun isSupportedFilterGenre(value: String): Boolean {
+    val name = value.trim()
+    return name.isNotEmpty() && name.length <= MAX_FILTER_GENRE_LENGTH &&
+        name.none { it == '|' || Character.isISOControl(it) }
+}
+
 data class BrowseFilter(
     val kind: MediaKind? = null,
-    val genre: String? = null,
+    val genres: Set<String> = emptySet(),
     val year: Int? = null,
     val sort: String = "Release newest"
-)
+) {
+    fun canonicalGenres(): List<String> = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+}
 data class NavigationOrigin(
     val destination: Destination,
     val query: String = "",

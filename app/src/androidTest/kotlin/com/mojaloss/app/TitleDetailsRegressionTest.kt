@@ -27,11 +27,34 @@ import com.mojaloss.core.ui.MojaLossTheme
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 
 /** Native Compose fixtures only. No server, YouTube, PlayerView or customer credentials. */
 class TitleDetailsRegressionTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
+
+    @Test fun inlineDetailsUseVideoAspectAndOneActionRowWithoutDuplicateProgress() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
+                MojaLossTheme { Box(Modifier.size(360.dp, 700.dp)) {
+                    TitleScreen(SERIES.copy(trailerVideoId = "abcdefghijk"), FavoriteState(), listOf(EPISODE_ONE),
+                        {}, {}, {}, {}, {}, primaryEpisode = EPISODE_ONE.copy(confirmedResumeMs = 60_000),
+                        onDownload = {}, inlinePlayer = { Box(Modifier.fillMaxSize()) }, inlineVideoAspectRatio = 2.4f)
+                } }
+            }
+        }
+        val picture = compose.onNodeWithTag("details-inline-player").fetchSemanticsNode().boundsInRoot
+        assertEquals(2.4f, picture.width / picture.height, .02f)
+        val save = compose.onNodeWithTag("details-save").fetchSemanticsNode().boundsInRoot
+        val trailer = compose.onNodeWithTag("details-trailer").fetchSemanticsNode().boundsInRoot
+        assertEquals(save.top, trailer.top, 1f)
+        compose.onNodeWithTag("details-confirmed-progress").assertDoesNotExist()
+        compose.onNodeWithTag("details-save-feedback").assertDoesNotExist()
+    }
 
     @Test fun movieActionsStayInsideArtworkWithSynopsisAndCastInlineAndNoTabs() {
         val favorite = mutableStateOf(FavoriteState())
@@ -73,10 +96,19 @@ class TitleDetailsRegressionTest {
         }
         fun assertCompactBottom(lastAction: String) {
             compose.onNodeWithTag("title-details").performScrollToNode(hasTestTag(lastAction))
-            compose.onNodeWithTag(lastAction).performScrollTo().assertIsDisplayed()
-            val card = compose.onNodeWithTag("details-artwork", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val action = compose.onNodeWithTag(lastAction).fetchSemanticsNode().boundsInRoot
-            val gap = (card.bottom - action.bottom) / compose.density.density
+            val actionTarget = compose.onNodeWithTag(lastAction).performScrollTo().assertIsDisplayed()
+            val feedbackTarget = compose.onNodeWithTag("details-save-feedback").performScrollTo().assertIsDisplayed()
+            actionTarget.assertIsDisplayed()
+            val cardNode = compose.onNodeWithTag("details-artwork", useUnmergedTree = true).fetchSemanticsNode()
+            val actionNode = actionTarget.fetchSemanticsNode()
+            val feedbackNode = feedbackTarget.fetchSemanticsNode()
+            val (card, action, feedback) = compose.runOnIdle {
+                Triple(cardNode.boundsInRoot, actionNode.boundsInRoot, feedbackNode.boundsInRoot)
+            }
+            assertTrue("Save feedback must remain within the artwork card",
+                feedback.left >= card.left - 1 && feedback.right <= card.right + 1 &&
+                    feedback.top >= card.top - 1 && feedback.bottom <= card.bottom + 1)
+            val gap = (card.bottom - maxOf(action.bottom, feedback.bottom)) / compose.density.density
             assertTrue("Card must end after actual actions; empty bottom gap was ${gap}dp", gap >= 0f && gap <= 24f)
         }
         assertCompactBottom("details-primary")
@@ -298,6 +330,7 @@ class TitleDetailsRegressionTest {
         compose.onNodeWithTag("details-download-season").assertDoesNotExist()
         compose.runOnIdle { episodeSection.value = episodeSection.value.copy(selectedSeason = SeasonOption("season-1", 1, "Season 1")) }
         compose.onNodeWithTag("details-download-season").performScrollTo().performClick()
+        compose.onNodeWithTag("title-details").performScrollToNode(hasTestTag("episode-row-${EPISODE_TWO.id}"))
         compose.onNodeWithTag("episode-row-${EPISODE_TWO.id}").performScrollTo().assertIsDisplayed()
         compose.onNode(hasContentDescription("Download ${EPISODE_TWO.title}") and
             hasAnyAncestor(hasTestTag("episode-row-${EPISODE_TWO.id}"))).performClick()

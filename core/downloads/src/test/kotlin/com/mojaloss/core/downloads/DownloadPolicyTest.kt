@@ -20,7 +20,10 @@ class DownloadPolicyTest {
             "https://media.example.test/Items/abc/Download", "$server/Items/abc/Download?api_key=secret",
             "$server/Items/abc/Download?mediaSourceId=s&redirect=https://other.test", "$server/Items/abc/Download#token",
             "https://user:secret@media.example.test/jelly/Items/abc/Download",
-            "$server/Items/abc%2fother/Download").forEach { assertFalse(it, DownloadPolicy.isSafeOriginal(server, it, "abc")) }
+            "$server/Items/abc%2fother/Download", "$server/Items/abc/Download?mediaSourceId=one&mediaSourceId=two")
+            .forEach { assertFalse(it, DownloadPolicy.isSafeOriginal(server, it, "abc")) }
+        assertFalse(DownloadPolicy.isSafeOriginal("https://user:secret@media.example.test/jelly", "$server/Items/abc/Download", "abc"))
+        assertFalse(DownloadPolicy.isSafeOriginal(server, "$server/Items/../Download", ".."))
     }
     @Test fun originalResponseRejectsLoginPagesAndAdaptiveManifests() {
         assertTrue(DownloadPolicy.isProgressiveContentType("video/mp4; charset=binary"))
@@ -30,7 +33,8 @@ class DownloadPolicyTest {
         assertFalse(DownloadPolicy.isProgressiveContentType("application/vnd.apple.mpegurl"))
     }
     @Test fun knownLargeFilesCannotTruncateToIntAndExceedQuota() {
-        assertFalse(DownloadPolicy.canWrite(0, Long.MAX_VALUE, 6L * 1024 * 1024 * 1024))
+        assertTrue(DownloadPolicy.canWrite(0, Long.MAX_VALUE, 6L * 1024 * 1024 * 1024))
+        assertFalse(DownloadPolicy.canWrite(0, Long.MAX_VALUE, 11L * 1024 * 1024 * 1024))
         assertTrue(DownloadPolicy.canWrite(0, Long.MAX_VALUE, 6L * 1024 * 1024 * 1024, DownloadPolicy.MAX_QUOTA_BYTES))
     }
     @Test fun validatorsOnlyAcceptStrongEtagOrModifiedDate() {
@@ -52,5 +56,24 @@ class DownloadPolicyTest {
         assertNotEquals(DownloadPolicy.fingerprint("url", "source", 123), DownloadPolicy.fingerprint("url", "source", 124))
         assertNotEquals(DownloadPolicy.fingerprint("url", "source", 123), DownloadPolicy.fingerprint("url", "new", 123))
         assertNotEquals(DownloadPolicy.id("ownerA", "item", "source"), DownloadPolicy.id("ownerB", "item", "source"))
+    }
+    @Test fun queuedReservationsCountCachedAndRemainingBytesWithoutOverflow() {
+        val gib = 1024L * 1024 * 1024
+        val reserve = DownloadPolicy.DISK_RESERVE_BYTES
+        assertTrue(DownloadPolicy.canReserve(2 * gib, reserve + 8 * gib, listOf(6 * gib, 2 * gib), 10 * gib))
+        assertFalse(DownloadPolicy.canReserve(2 * gib, Long.MAX_VALUE, listOf(6 * gib, 3 * gib), 10 * gib))
+        assertFalse(DownloadPolicy.canReserve(0, reserve + 8 * gib - 1, listOf(6 * gib, 2 * gib), 10 * gib))
+        assertFalse(DownloadPolicy.canReserve(0, Long.MAX_VALUE, listOf(Long.MAX_VALUE, Long.MAX_VALUE), 50 * gib))
+        assertFalse(DownloadPolicy.canReserve(0, Long.MAX_VALUE, listOf(-1), 10 * gib))
+        assertTrue(DownloadPolicy.canReserve(0, Long.MAX_VALUE, listOf(50 * gib), 50 * gib))
+    }
+    @Test fun resumedContentRangeMustProveTheRequestedStartEndAndTotal() {
+        assertEquals(100L, DownloadPolicy.rangeTotal("bytes 20-99/100", 20, 80))
+        assertEquals(100L, DownloadPolicy.rangeTotal("bytes 20-99/100", 20, null))
+        for (range in listOf("bytes 19-99/100", "bytes 20-100/100", "bytes 20-19/100", "bytes 20-99/*",
+            "bytes 20-99/9223372036854775808", "items 20-99/100")) {
+            assertNull(range, DownloadPolicy.rangeTotal(range, 20, 80))
+        }
+        assertNull(DownloadPolicy.rangeTotal("bytes 20-99/100", 20, 79))
     }
 }

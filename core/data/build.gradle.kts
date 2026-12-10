@@ -13,6 +13,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(libs.coroutines.android)
     implementation(libs.jellyfin.core)
+    implementation("org.jsoup:jsoup:1.21.2")
     // The SDK's request-time Kotlin logging references SLF4J, supplied by the host app.
     implementation("org.slf4j:slf4j-api:2.0.17")
     // Keep SDK request/response debug logging off; diagnostics use the sanitized reporter.

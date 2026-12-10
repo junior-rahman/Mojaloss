@@ -25,11 +25,14 @@ import com.mojaloss.core.ui.MojaLossTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 
 /** Native pixels are required: the JVM Android stubs do not exercise Material text/icon drawing. */
 class ThemeContentColorRegressionTest {
-    @get:Rule val compose = createComposeRule()
+    val compose = createComposeRule()
+    private val nativeDrawing = NativeFixtureDrawingRule()
+    @get:Rule val rules = RuleChain.outerRule(nativeDrawing).around(compose)
 
     @Test fun lightGradientContentUsesPaletteInkWithoutASurface() = verifyForeground(false, MojaLossPalettes.Light.Ink)
     @Test fun darkGradientContentUsesPaletteInkWithoutASurface() = verifyForeground(true, MojaLossPalettes.Dark.Ink)
