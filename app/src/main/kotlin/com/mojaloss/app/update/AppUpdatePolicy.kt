@@ -36,12 +36,14 @@ internal object AppUpdatePolicy {
     const val MAX_APK_BYTES = 200L * 1024 * 1024
     const val DISK_RESERVE_BYTES = 64L * 1024 * 1024
     const val RELEASE_APPLICATION_ID = "com.mojaloss.android"
-    // The separately packaged rebuild must keep its own signer for future updates.
+    // Active release signing key generated Dec 10, 2026 (PKCS12, alias mojaloss-release).
+    const val RELEASE_CERTIFICATE_SHA256 = "ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b"
+    // ORIGINAL KEY (0.1.11-0.1.17), LOST on Dec 10, 2026 and never recoverable; retired from TRUSTED_SIGNERS.
     const val CERTIFICATE_SHA256 = "3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6"
-    // 0.1.18+ interim signer (original rebuild keystore unavailable). Android itself still refuses
-    // any update whose signer differs from the installed one; this list only admits known signers.
+    // 0.1.18+ interim box key. Android itself still refuses any update whose signer differs from
+    // the installed one; this set only admits non-lost known signers.
     const val INTERIM_CERTIFICATE_SHA256 = "abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a"
-    val TRUSTED_SIGNERS = setOf(CERTIFICATE_SHA256, INTERIM_CERTIFICATE_SHA256)
+    val TRUSTED_SIGNERS = setOf(RELEASE_CERTIFICATE_SHA256, INTERIM_CERTIFICATE_SHA256)
     const val REPOSITORY_ID = 1421546274L
     const val REPOSITORY_OWNER = "junior-rahman"
     const val REPOSITORY_NAME = "Mojaloss"

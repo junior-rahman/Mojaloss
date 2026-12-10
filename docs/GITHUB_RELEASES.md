@@ -14,7 +14,7 @@ this repository manually over the old app (same signer); later updates then work
 
 ## Release identity
 
-| Item | Release target (decision: Dec 10, 2026, 12:52 AM ET) |
+| Item | Release target (decision: Dec 10, 2026) |
 | --- | --- |
 | Repository | `junior-rahman/Mojaloss` |
 | Intended stable tag | `v0.1.24` (or latest verified release tag) |
@@ -23,19 +23,34 @@ this repository manually over the old app (same signer); later updates then work
 | Debug Application ID | `com.mojaloss.android.debug` (`applicationIdSuffix = ".debug"`, `MojaLoss Debug`) |
 | Version / code | `0.1.24` / `25` |
 | Minimum Android API | `26` |
-| Trusted signer SHA-256 | `3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6` (original rebuild signer) and `abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a` (interim `0.1.18+` box signer) |
+| Release signer SHA-256 | `ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b` (`AC:00:D7:65:97:B7:B5:B2:D7:D6:5E:5D:AD:51:4E:0A:E6:35:5C:8A:DF:22:8A:48:F5:E5:5B:11:98:1B:7E:3B`, PKCS12 RSA 4096, alias `mojaloss-release`) |
+| Legacy / lost signers | `3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6` (original `0.1.11`–`0.1.17` rebuild key, **lost Dec 10, 2026**, retired); `abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a` (`0.1.18+` interim box key, retained in `AppUpdatePolicy.TRUSTED_SIGNERS` only for existing interim installs) |
 | Update metadata asset | `update.json` |
 
-### Application ID & upgrade behavior
+### Application ID, signing & upgrade behavior
 
-Per Juel's decision on **Dec 10, 2026 at 12:52 AM ET**:
-- **Release** builds use `applicationId = "com.mojaloss.android"` (`app_name = "MojaLoss"`).
-- **Debug** builds add `applicationIdSuffix = ".debug"` (`com.mojaloss.android.debug`, `app_name = "MojaLoss Debug"`), matching `origin/main` so debug and release builds install side by side.
-- **Installed phone `0.1.17` (`com.mojaloss.android.rebuild`, signed `3d7ae182...`):** Changing `applicationId` to `com.mojaloss.android` means `0.1.24+` release builds will **not** update the phone's `0.1.17` install in place. They install as a separate app alongside `0.1.17` (private account, settings, and offline downloads are not shared). Original `3d7ae182...` signing-key recovery is handled separately.
-- **Phones with an original `com.mojaloss.android` install:** Per repo history, the original development signing key (including lost key `dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1`) was not recovered. Android PackageManager rejects an in-place upgrade over an existing `com.mojaloss.android` install signed by a different certificate (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), so an existing older `com.mojaloss.android` install must be uninstalled first (removing its local account, settings, and offline downloads) before installing the new `com.mojaloss.android` release, unless the matching original key is recovered.
-- **Never commit signing keys, passwords, server credentials, customer accounts, or tokens.** A default fresh CI debug key cannot update an installed release build, and no automatic release-signing workflow is configured here.
+Per Juel's decisions on **Dec 10, 2026**:
+- **Release** builds use `applicationId = "com.mojaloss.android"` (`app_name = "MojaLoss"`) and require the dedicated `release` signing configuration (`storeFile` / `MOJALOSS_STORE_FILE`, `storePassword` / `MOJALOSS_STORE_PASSWORD`, `keyAlias` / `MOJALOSS_KEY_ALIAS`, `keyPassword` / `MOJALOSS_KEY_PASSWORD`). `:app:assembleRelease` stays unsigned with any debug key and fails fast before packaging if any release signing value or keystore file is missing.
+- **Debug** builds add `applicationIdSuffix = ".debug"` (`com.mojaloss.android.debug`, `app_name = "MojaLoss Debug"`), matching `origin/main` so debug and release builds install side by side using the standard Android debug key unless a local store is configured.
+- **Original key `3d7ae182...` lost (Dec 10, 2026):** The `3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6` rebuild keystore was lost and cannot be recovered, so it is **retired** from `AppUpdatePolicy.TRUSTED_SIGNERS` and rejected by `tools/generate_update_manifest.py`. A new dedicated PKCS12 release keystore (`ac00d765...`) signs `com.mojaloss.android` release APKs going forward.
+- **Installed phone `0.1.17` (`com.mojaloss.android.rebuild`, signed `3d7ae182...`):** Because both package ID (`com.mojaloss.android`) and signing key (`ac00d765...`) differ, `0.1.24+` release builds install as a separate app alongside `0.1.17` (private account, settings, and offline downloads are not shared).
+- **Phones with an original `com.mojaloss.android` install:** The original development signing key (`dd4c36aa...`) was not recovered. Android PackageManager rejects an in-place upgrade over an existing `com.mojaloss.android` install signed by a different certificate (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), so an existing older `com.mojaloss.android` install must be uninstalled first (removing its local account, settings, and offline downloads) before installing a release signed with `ac00d765...`.
+- **Never commit signing keys, passwords, server credentials, customer accounts, or tokens.** Dev Lead holds the offline backup of the new PKCS12 release keystore outside the repository. If this key ever needs rotation, generate a new keystore offline, update `RELEASE_CERTIFICATE_SHA256` (in `AppUpdatePolicy.kt`, `tools/generate_update_manifest.py`, and `.github/workflows/android-release.yml`), update the four GitHub Actions secrets, and plan for a clean reinstall because Android blocks cross-signer in-place upgrades.
 
-`AppUpdatePolicy` and `tools/generate_update_manifest.py` accept **only** `com.mojaloss.android` release APKs (`MojaLoss-<version>-release.apk`) signed by a trusted certificate in `TRUSTED_SIGNERS`. The `.debug` and historical `.rebuild` packages and the lost `dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1` certificate cannot supply feed updates.
+`AppUpdatePolicy` accepts `com.mojaloss.android` release APKs (`MojaLoss-<version>-release.apk`) signed by `RELEASE_CERTIFICATE_SHA256` (`ac00d765...`, or interim `abe1e757...` only for same-signer interim builds). `tools/generate_update_manifest.py` accepts **only** `com.mojaloss.android` release APKs signed by `ac00d765...`. The `.debug` and historical `.rebuild` packages and lost certificates (`3d7ae182...`, `dd4c36aa...`) are rejected.
+
+## Manual signed release workflow (`.github/workflows/android-release.yml`)
+
+Repository secrets configured on `junior-rahman/Mojaloss` (names only — values are never stored in git or printed in logs):
+- `MOJALOSS_RELEASE_KEYSTORE_BASE64`
+- `MOJALOSS_RELEASE_STORE_PASSWORD`
+- `MOJALOSS_RELEASE_KEY_ALIAS`
+- `MOJALOSS_RELEASE_KEY_PASSWORD`
+
+How to run and verify a signed release build:
+1. Trigger **Android signed release build** (`.github/workflows/android-release.yml`) manually via GitHub Actions **Run workflow** (`workflow_dispatch` only; never triggers on push, PR, or tag).
+2. The job uses `permissions: contents: read`, decodes `MOJALOSS_RELEASE_KEYSTORE_BASE64` into `$RUNNER_TEMP` with `umask 077` / `chmod 600`, runs `./gradlew --no-daemon :app:assembleRelease`, verifies the APK with `apksigner verify --print-certs` against `ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b`, uploads `app-release.apk` as a workflow artifact (`retention-days: 7`), and deletes the decoded keystore in an `if: always()` step.
+3. The workflow **never** creates a GitHub Release, tag, or public update feed entry; publishing remains a separate manual/authorized step after testing the downloaded APK.
 
 ## Prepare exact release assets
 
@@ -46,13 +61,13 @@ python3 tools/generate_update_manifest.py generate \
   --apk /absolute/path/MojaLoss-0.1.24-release.apk \
   --version-code 25 --version-name 0.1.24 --min-sdk 26 \
   --application-id com.mojaloss.android --installed-version-code 0 \
-  --verified-certificate-sha256 3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6 \
+  --verified-certificate-sha256 ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b \
   --expected-sha256 VERIFIED_APK_SHA256 \
   --notes-file /absolute/path/release-notes.txt \
   --output /absolute/path/update.json
 ```
 
-Replace VERIFIED_APK_SHA256 with the independently recorded real APK digest and require apksigner's signer result to match one of the pinned `TRUSTED_SIGNERS` certificates (`3d7ae182...` for original rebuild key or `abe1e757...` for the interim key). Installed version 0 in this example represents a fresh installation. The same arguments plus `validate --manifest /absolute/path/update.json` can check the prepared manifest; omit `generate`, `--notes-file` and `--output` for that call. The tool is offline and does not publish, sign or install anything.
+Replace VERIFIED_APK_SHA256 with the independently recorded real APK digest and require apksigner's signer result to match the pinned release certificate (`ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b`). Installed version 0 in this example represents a fresh installation. The same arguments plus `validate --manifest /absolute/path/update.json` can check the prepared manifest; omit `generate`, `--notes-file` and `--output` for that call. The tool is offline and does not publish, sign or install anything.
 
 ## Public feed format
 

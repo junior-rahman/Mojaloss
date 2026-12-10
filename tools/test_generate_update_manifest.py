@@ -67,19 +67,18 @@ class UpdateManifestTest(unittest.TestCase):
 
     def test_release_identity_is_pinned_and_non_release_packages_or_untrusted_signers_rejected(self):
         self.assertEqual("com.mojaloss.android", manifest.APPLICATION_ID)
+        self.assertEqual("ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b",
+                         manifest.RELEASE_CERTIFICATE_SHA256)
+        self.assertEqual(manifest.RELEASE_CERTIFICATE_SHA256, manifest.CERTIFICATE_SHA256)
         self.assertEqual("3d7ae182c0cb3a7498fb654d3ac180fcd7b9c71742d0f22214bb521c36faeae6",
-                         manifest.CERTIFICATE_SHA256)
-        self.assertEqual("abe1e757e92aff257f4c545d18412e919ca13dc9347c30e5a35fc09398c5971a",
-                         manifest.INTERIM_CERTIFICATE_SHA256)
-        self.assertEqual(frozenset({manifest.CERTIFICATE_SHA256, manifest.INTERIM_CERTIFICATE_SHA256}),
-                         manifest.TRUSTED_SIGNERS)
-        interim_args = argparse.Namespace(**vars(self.args))
-        interim_args.verified_certificate_sha256 = manifest.INTERIM_CERTIFICATE_SHA256
-        manifest.verified_identity(interim_args)
+                         manifest.LOST_REBUILD_CERTIFICATE_SHA256)
+        self.assertEqual(frozenset({manifest.RELEASE_CERTIFICATE_SHA256}), manifest.TRUSTED_SIGNERS)
         for field, value in [
                 ("application_id", "com.mojaloss.android.debug"),
                 ("application_id", "com.mojaloss.android.rebuild"),
-                ("verified_certificate_sha256", "dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1")]:
+                ("verified_certificate_sha256", "dd4c36aace6f8c030ea40a5783015040987c94e2353b7ea48ea8522d6152d9d1"),
+                ("verified_certificate_sha256", manifest.LOST_REBUILD_CERTIFICATE_SHA256),
+                ("verified_certificate_sha256", manifest.INTERIM_CERTIFICATE_SHA256)]:
             with self.subTest(field=field, value=value):
                 args = argparse.Namespace(**vars(self.args))
                 setattr(args, field, value)

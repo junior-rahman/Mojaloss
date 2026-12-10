@@ -13,9 +13,9 @@ player adapts to the available window and supported measured folding panes.
 Per Juel's decision (**Dec 10, 2026, 12:52 AM ET**):
 - **Release (`MojaLoss`):** `com.mojaloss.android`.
 - **Debug (`MojaLoss Debug`):** `com.mojaloss.android.debug` (`applicationIdSuffix = ".debug"`, matching `origin/main` so debug and release builds install side by side).
-- **Update feed (`AppUpdatePolicy` & `tools/generate_update_manifest.py`):** accepts only `com.mojaloss.android` release APKs (`MojaLoss-<version>-release.apk`) signed by a trusted signer (`3d7ae182...` or interim `abe1e757...`).
-- **Installed phone `0.1.17` (`com.mojaloss.android.rebuild`, signed `3d7ae182...`):** Because `0.1.17` uses the `com.mojaloss.android.rebuild` package ID, `com.mojaloss.android` installs alongside it as a separate app rather than updating it in place (account, preferences, and offline downloads remain isolated); original `3d7ae182...` signing-key recovery is handled separately.
-- **Phones with an original `com.mojaloss.android` install:** The original signing key was not recovered in repo history, so Android PackageManager refuses an in-place update (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) when certificates differ; an existing older `com.mojaloss.android` install must be uninstalled first (wiping its local account, preferences, and offline downloads) before installing the new release unless the original key is recovered.
+- **Update feed (`AppUpdatePolicy` & `tools/generate_update_manifest.py`):** `AppUpdatePolicy` accepts `com.mojaloss.android` release APKs (`MojaLoss-<version>-release.apk`) signed by the active release key (`ac00d765...`, or interim `abe1e757...` only for same-signer interim builds). Original rebuild key `3d7ae182...` was lost on Dec 10, 2026 and is retired.
+- **Installed phone `0.1.17` (`com.mojaloss.android.rebuild`, signed `3d7ae182...`):** Because `0.1.17` uses the `com.mojaloss.android.rebuild` package ID and the lost `3d7ae182...` key, `com.mojaloss.android` installs alongside it as a separate app rather than updating it in place (account, preferences, and offline downloads remain isolated).
+- **Phones with an original `com.mojaloss.android` install:** Neither the original `0.1.x` key nor `3d7ae182...` was recovered, so Android PackageManager refuses an in-place update (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) when certificates differ; an existing older `com.mojaloss.android` install must be uninstalled first (wiping its local account, preferences, and offline downloads) before installing a release signed with the new `ac00d765...` key.
 
 Earlier rebuild checkpoints (`0.1.11`–`0.1.17`) used `com.mojaloss.android.rebuild` (**MojaLoss Rebuild**); see [rebuild provenance and acceptance](docs/REBUILD_0.1.11.md) for historical background.
 
@@ -94,8 +94,15 @@ do not include toolchains, caches, local SDK settings or signing keys.
 
 Debug application ID: `com.mojaloss.android.debug` (`MojaLoss Debug`). Release application ID:
 `com.mojaloss.android` (`MojaLoss`). APK output: `app/build/outputs/apk/debug/app-debug.apk`.
-The debug APK uses a development signing key; production signing is a separate
-release step.
+Debug builds use Android's default debug key unless a local store is configured.
+Release builds (`:app:assembleRelease`) require the dedicated PKCS12 release keystore
+(public SHA-256 fingerprint `ac00d76597b7b5b2d7d65e5dad514e0ae6355c8adf228a48f5e55b11981b7e3b`,
+alias `mojaloss-release`) via git-ignored `keystore.properties` or `MOJALOSS_STORE_*`
+environment variables (failing fast if missing). Manual CI signing runs via
+`.github/workflows/android-release.yml` (`workflow_dispatch`, using repository secrets
+`MOJALOSS_RELEASE_KEYSTORE_BASE64`, `MOJALOSS_RELEASE_STORE_PASSWORD`,
+`MOJALOSS_RELEASE_KEY_ALIAS`, `MOJALOSS_RELEASE_KEY_PASSWORD`); Dev Lead holds the
+offline keystore backup outside the repository. See [release setup](docs/GITHUB_RELEASES.md).
 
 The recovered public baseline omitted four optional generated debug-preview PNGs.
 This rebuild archive restores their unchanged bytes from the preserved APK under
