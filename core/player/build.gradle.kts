@@ -10,9 +10,11 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 kotlin { jvmToolchain(17) }
-val robolectricSdks by configurations.creating { isTransitive = false }
+val robolectricSdk26 by configurations.creating { isTransitive = false; isCanBeConsumed = false }
+val robolectricSdk28 by configurations.creating { isTransitive = false; isCanBeConsumed = false }
 val syncRobolectricSdks by tasks.registering(Sync::class) {
-    from(robolectricSdks)
+    from(robolectricSdk26)
+    from(robolectricSdk28)
     into(layout.buildDirectory.dir("robolectric-sdks"))
 }
 dependencies {
@@ -26,8 +28,8 @@ dependencies {
     api(libs.media3.session)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.17")
-    robolectricSdks("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
-    robolectricSdks("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+    robolectricSdk26("org.robolectric:android-all-instrumented:8.0.0_r4-robolectric-r1-i7")
+    robolectricSdk28("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
 }
 tasks.withType<Test>().configureEach {
     dependsOn(syncRobolectricSdks)
