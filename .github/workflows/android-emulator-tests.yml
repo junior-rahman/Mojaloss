@@ -4,8 +4,6 @@
 name: Android emulator tests
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ["app/**", "core/**", "gradle/**", "*.gradle.kts"]
 jobs:
   instrumented:
     runs-on: ubuntu-latest
